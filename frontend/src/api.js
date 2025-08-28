@@ -1,7 +1,7 @@
 // src/api.js
 import axios from 'axios';
 
-const API_BASE = 'http://localhost:8000/api';
+const API_BASE = 'http://localhost:8001/api';
 
 export async function analyzePlant(species, plantId, date) {
   const url = `${API_BASE}/analyze-plant/${species}/${plantId}?date=${date}`;
@@ -46,32 +46,27 @@ export async function getDatabaseData(species, plantId, date) {
  * @param {string} endpoint - 'raw-files' or 'result-files'
  * @returns {Promise<Object>} - The response from the backend.
  */
-export async function uploadFiles(files, endpoint = "raw-files") {
-  const url = `${API_BASE}/upload/${endpoint}`;
-  const formData = new FormData();
+// export async function uploadFiles(files, endpoint = "raw-files") {
+//   const url = `${API_BASE}/upload/${endpoint}`;
+//   const formData = new FormData();
 
-  // Append each file to the form data
-  for (let i = 0; i < files.length; i++) {
-    formData.append("files", files[i], files[i].webkitRelativePath || files[i].name);
-  }
+//   // Append each file to the form data
+//   for (let i = 0; i < files.length; i++) {
+//     formData.append("files", files[i], files[i].webkitRelativePath || files[i].name);
+//   }
 
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      body: formData,
-    });
+//   const response = await fetch(url, {
+//     method: "POST",
+//     body: formData,
+//   });
 
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.detail || "Upload failed");
-    }
+//   if (!response.ok) {
+//     const error = await response.json();
+//     throw new Error(error.detail || "Upload failed");
+//   }
 
-    return await response.json();
-  } catch (err) {
-    // You can handle error display here or in your Vue component
-    throw err;
-  }
-}
+//   return await response.json();
+// }
 
 export async function getUploadStatus() {
   const url = `${API_BASE}/upload/status`;

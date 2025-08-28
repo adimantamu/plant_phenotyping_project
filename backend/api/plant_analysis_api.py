@@ -17,7 +17,7 @@ from backend.tasks import analyze_plant_task
 from backend.celery_worker import celery_app
 import boto3
 import json
-from backend.db.session import get_db
+from backend.db.database import get_db
 from backend.db.models import Plant, ProcessedData, VegetationIndexTimeline, TextureTimeline, VEGETATION_INDICES, TEXTURE_FEATURES
 
 router = APIRouter()
@@ -128,7 +128,7 @@ def get_plant_database_data(species: str, plant_id: str, date: str):
         base_path = processed_data.image_key
 
         # Get main images
-        main_images = {
+        mainImages = {
             'original': f"{base_path}/original.png",
             'mask': f"{base_path}/mask.png", 
             'overlay': f"{base_path}/overlay.png",
@@ -142,9 +142,9 @@ def get_plant_database_data(species: str, plant_id: str, date: str):
         ).all()
 
         # Get texture images
-        texture_images = {}
+        textureImages = {}
         for texture in texture_data:
-            texture_images[f"{texture.band_name}_{texture.texture_type}"] = texture.texture_image_key
+            textureImages[f"{texture.band_name}_{texture.texture_type}"] = texture.texture_image_key
         
         # Get vegetation index data from timeline on specific date
         veg_data = db.query(VegetationIndexTimeline).filter(
@@ -153,14 +153,14 @@ def get_plant_database_data(species: str, plant_id: str, date: str):
         ).all()
         
         # Get vegetation indices images
-        veg_images = {}
+        vegImages = {}
         for veg in veg_data:
-            veg_images[veg.index_type] = veg.index_image_key
+            vegImages[veg.index_type] = veg.index_image_key
         
         # Get vegetation indices table data
-        veg_table = []
+        vegTable = []
         for veg in veg_data:
-            veg_table.append({
+            vegTable.append({
                 'index': veg.index_type,
                 'mean': veg.mean,
                 'std': veg.std,
@@ -172,9 +172,9 @@ def get_plant_database_data(species: str, plant_id: str, date: str):
             })
         
         # Get texture features table data
-        texture_table = []
+        textureTable = []
         for texture in texture_data:
-            texture_table.append({
+            textureTable.append({
                 'feature': f"{texture.band_name}_{texture.texture_type}",
                 'band': texture.band_name,
                 'texture_type': texture.texture_type,
@@ -188,11 +188,11 @@ def get_plant_database_data(species: str, plant_id: str, date: str):
             })
         
         return {
-            "images": main_images,
-            "texture_images": texture_images,
-            "vegetation_indices_images": veg_images,
-            "vegetation_indices_table": veg_table,
-            "texture_features_table": texture_table
+            "mainImages": mainImages,
+            "textureImages": textureImages,
+            "vegetationIndicesImages": vegImages,
+            "vegetationIndicesTable": vegTable,
+            "textureFeaturesTable": textureTable
         }
         
     except Exception as e:
@@ -230,7 +230,7 @@ def get_plant_timeline(species: str, plant_id: str):
         # Get available dates
         available_dates = list(set([v.date_captured for v in veg_timeline] + [t.date_captured for t in texture_timeline]))
         available_dates.sort()
-        
+         
         return {
             "plant_id": f"{species}_{plant_id}",
             "species": species,

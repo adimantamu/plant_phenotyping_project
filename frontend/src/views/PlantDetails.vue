@@ -162,6 +162,7 @@
             <AnalysisResults
               :plant-name="species"
               :plant-id="selectedPlantId"
+              :species="species"
               :analysis-date="selectedDate"
               :has-started-analysis="hasStartedAnalysis"
               :is-analyzing="isAnalyzing"
@@ -329,14 +330,24 @@ export default {
         this.results = null;
         this.analysisFailed = false;
         this.fetchDatabaseData(this.species, this.selectedPlantId.value, this.selectedDate.value);
-        // this.fetchResults(this.species, this.selectedPlantId.value, this.selectedDate.value); //USE THIS TO GET DATA FROM AWS
+        // this.fetchResults(this.species, this.selectedPlantId.value, this.selectedDate.value); // GET DATA FROM AWS
       }
     },
 
     async fetchDatabaseData(species, plantId, date) {
+      this.isAnalyzing = true;
+      this.analysisProgress = 0;
+      this.analysisFailed = false;
+      console.log('fetchDatabaseData: started for', species, plantId, date);
       const result = await getDatabaseData(species, plantId, date);
       console.log('fetchDatabaseData: results fetched from backend.', result);
-      return result;
+      if (result){
+        this.results = result;
+        this.analysisProgress = 100;
+        this.isAnalyzing = false;
+        this.analysisFailed = false;
+        console.log('fetchDatabaseData: Analysis succeeded, results fetched from DATABASE.');
+      }
     },
 
     async fetchResults(species, plantId, date) {

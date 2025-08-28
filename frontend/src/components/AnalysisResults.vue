@@ -66,9 +66,9 @@
                   Download All Images
                 </button>
               </div>
-              <div v-if="textureImages.length">
+              <div v-if="textureImages_DB.length">
                 <div class="image-grid">
-                  <div v-for="img in textureImages" :key="img.label" class="image-item">
+                  <div v-for="img in textureImages_DB" :key="img.label" class="image-item">
                     <h4 class="image-title">{{ img.label }}</h4>
                     <img 
                       :src="img.url" 
@@ -129,7 +129,7 @@
                 />
                 
               </div>
-              <div v-if="vegIndexItems_DB.length" class="table-container">
+              <div v-if="filteredVegIndexItemsDB.length" class="table-container">
                 <table class="data-table">
                   <thead>
                     <tr>
@@ -142,7 +142,7 @@
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="item in filteredVegIndexItems" :key="item.index">
+                    <tr v-for="item in filteredVegIndexItemsDB" :key="item.index">
                       <td v-for="header in vegIndexHeaders" :key="header.value">
                         {{ formatValue(item[header.value]) }}
                       </td>
@@ -172,7 +172,7 @@
                   class="search-input"
                 />
               </div>
-              <div v-if="textureItems_DB.length" class="table-container">
+              <div v-if="filteredTextureItemsDB.length" class="table-container">
                 <table class="data-table">
                   <thead>
                     <tr>
@@ -185,7 +185,7 @@
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="item in filteredTextureItems" :key="item.feature"> 
+                    <tr v-for="item in filteredTextureItemsDB" :key="item.feature"> 
                       <td v-for="header in textureHeaders" :key="header.value">
                         {{ formatValue(item[header.value]) }}
                       </td>
@@ -243,67 +243,12 @@
             </div>
 
             <!-- Plant Timeline Tab -->
-            <div v-else-if="activeTab === 6" class="tab-panel">
-              <div class="tab-header">
-                <h3>Plant Timeline Configuration</h3>
-              </div>
-              
-              <div class="timeline-config">
-                <!-- Feature Type Selection -->
-                <div class="config-section">
-                  <label class="config-label">Feature Type:</label>
-                  <select v-model="timelineConfig.featureType" @change="onFeatureTypeChange" class="config-select">
-                    <option value="">Select Feature Type</option>
-                    <option value="vegetation">Vegetation Index</option>
-                    <option value="texture">Texture Feature</option>
-                    <option value="morphology">Morphology Feature</option>
-                  </select>
-                </div>
-
-                <!-- Specific Feature Selection -->
-                <div class="config-section">
-                  <label class="config-label">Specific Feature:</label>
-                  <select v-model="timelineConfig.specificFeature" :disabled="!timelineConfig.featureType" class="config-select">
-                    <option value="">Select Specific Feature</option>
-                    <option v-for="feature in availableFeatures" :key="feature" :value="feature">
-                      {{ feature }}
-                    </option>
-                  </select>
-                </div>
-
-                <!-- Display Options -->
-                <div class="config-section">
-                  <label class="config-label">Display Options:</label>
-                  <div class="display-options">
-                    <label class="checkbox-label">
-                      <input type="checkbox" v-model="timelineConfig.displayImages" />
-                      Display Images
-                    </label>
-                    <div class="number-input-group">
-                      <label>Number of Images:</label>
-                      <input 
-                        type="number" 
-                        v-model="timelineConfig.numImages" 
-                        min="1" 
-                        max="10" 
-                        class="number-input"
-                        :disabled="!timelineConfig.displayImages"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Generate Chart Button -->
-                <div class="config-section">
-                  <button 
-                    @click="generateTimelineChart" 
-                    :disabled="!canGenerateChart"
-                    class="generate-chart-btn"
-                  >
-                    Generate Timeline Chart
-                  </button>
-                </div>
-              </div>
+            <div v-else-if="activeTab === 6" class="tab-panel timeline-tab">
+              <PlantTimeline 
+                :species="species"
+                :plant-id="plantId"
+                :analysis-date="analysisDate"
+              />
             </div>
           </div>
         </div>
@@ -328,21 +273,7 @@
       </div>
     </div>
 
-    <!-- Timeline Modal -->
-    <div v-if="showTimelineModal" class="timeline-modal" @click="showTimelineModal = false">
-      <div class="timeline-modal-content" @click.stop>
-        <div class="timeline-modal-header">
-          <h2>Plant Timeline</h2>
-          <button class="modal-close" @click="showTimelineModal = false" title="Close">×</button>
-        </div>
-        <PlantTimeline 
-          v-if="timelineData"
-          :timeline-data="timelineData"
-          :config="timelineConfig"
-          @close="showTimelineModal = false"
-        />
-      </div>
-    </div>
+
   </div>
 </template>
 
@@ -408,17 +339,6 @@ export default {
       sortColumn: '',
       sortDirection: 'asc',
       
-      // Timeline configuration
-      timelineConfig: {
-        featureType: '',
-        specificFeature: '',
-        displayImages: false,
-        numImages: 5
-      },
-      
-      // Timeline data
-      timelineData: null,
-      showTimelineModal: false,
       
       // Vegetation indices list (same as ResultViewer.vue)
       vegIndexList: [
@@ -440,25 +360,13 @@ export default {
         { label: 'Morphological Features Table', key: 'morphological-features-table' },
         { label: 'Plant Timeline', key: 'plant-timeline' }
       ],
-
-      // Add database data properties
-      dbData: {
-        mainImages: null,
-        textureImages: null,
-        vegetationIndicesImages: null,
-        vegetationIndicesTable: null,
-        textureFeaturesTable: null
-      },
       
       // Loading states
       isLoading: false,
     };
   },
   
-  // Add lifecycle hook to load database data
-  async mounted() {
-    await this.loadDatabaseData(); // Load database data on mount
-  },
+
   
   // Watch for changes in results to reload database data
   watch: {
@@ -470,7 +378,9 @@ export default {
         }
       },
       immediate: true
-    }
+    },
+    
+    
   },
   
   computed: {
@@ -507,7 +417,23 @@ export default {
     },
 
     mainImages_DB() {
-      const dbImages = this.getMainImagesFromDB();
+      if (!this.results || !this.results.mainImages) {
+        console.log('mainImages_DB: no dbData or mainImages');
+        return [];
+      }
+      const keys = ['original', 'mask', 'overlay', 'segmented'];
+      const dbImages = keys.filter(key => this.results.mainImages[key])
+        .map(key => ({
+          label: this.capitalize(key),
+          key: key,
+          url: this.results.mainImages[key]
+        }));
+
+      if (dbImages.length > 0) {
+        console.log(`mainImages_DB: found ${dbImages.length} images`);
+      } else {
+        console.log('mainImages_DB: no images found');
+      }
       return dbImages;
     },
     
@@ -546,7 +472,34 @@ export default {
     },
 
     textureImages_DB() {
-      const dbImages = this.getTextureImagesFromDB();
+      if (!this.results || !this.results.textureImages) {
+        console.log('textureImages_DB: no results or textureImages');
+        return [];
+      }
+      //print number of texture images in results
+      const bands = ['color','green','nir','pca','red','red_edge'];
+      const suffixes = [
+        'orig','gray','lbp','hog','lac1','lac2','lac3','ehd_map'
+      ];
+      let dbImages = [];
+      console.log('textureImages computed - results:', this.results);
+      for (const band of bands) {
+        for (const suffix of suffixes) {
+          const key = `${band}_${suffix}`;
+          if (this.results.textureImages[key]) {
+            dbImages.push({
+              label: `${this.capitalize(band)} ${suffix.replace(/\d+_/, '').replace('_', ' ').replace('.png','')}`,
+              url: this.results.textureImages[key]
+            });
+          }
+        }
+      }
+
+      if (dbImages.length > 0) {
+        console.log(`textureImages_DB: found ${dbImages.length} images`);
+      } else {
+        console.log('textureImages_DB: no images found');
+      }
       return dbImages;
     },
     
@@ -576,7 +529,27 @@ export default {
     },
 
     vegetationIndicesImages_DB() {
-      const dbImages = this.getVegetationIndicesImagesFromDB();
+      if (!this.results || !this.results.vegetationIndicesImages) {
+        console.log('vegetationIndicesImages_DB: no results or vegImages');
+        return [];
+      }
+      
+      console.log('vegetationIndicesImages computed - results:', this.results);
+      const dbImages = this.vegIndexList
+        .filter(key => this.results.vegetationIndicesImages[key])
+        .map(key => ({
+          label: key.toUpperCase(),
+          url: this.results.vegetationIndicesImages[key]
+        }));
+      
+      console.log(`vegetationIndicesImages_DB: found ${dbImages.length} vegetation indices images`);
+      if (dbImages.length > 0) {
+        console.log('vegetationIndicesImages_DB: sample indices found:', dbImages.slice(0, 5).map(img => img.label));
+      } else {
+        console.log('vegetationIndicesImages: no vegetation indices images found');
+        console.log('vegetationIndicesImages: checking for vegetation_indices keys in result:', 
+          Object.keys(this.results).filter(key => key.startsWith('vegetation_indices_')));
+      }
       return dbImages;
     },
     
@@ -601,14 +574,32 @@ export default {
       return nested.vegetation_features;
     },
 
-    vegIndexItems_DB() {
-      const dbTable = this.getVegetationIndicesTableFromDB();
-      return dbTable;
-    },
+
     
+    filteredVegIndexItemsDB() {
+      if (!this.results || !this.results.vegetationIndicesTable){
+        console.log('filteredVegIndexItemsDB: no vegetationIndicesTable');
+        return [];
+      }
+      
+      return this.results.vegetationIndicesTable.map(item => ({
+        index: item.index,
+        mean: item.mean,
+        std: item.std,
+        min: item.min,
+        max: item.max,
+        q25: item.q25,
+        median: item.median,
+        q75: item.q75
+      }));
+    },
     // Filtered and sorted vegetation indices
     filteredVegIndexItems() {
-      let items = this.vegIndexItems_DB;
+      if (!this.results || !this.results.vegetationIndicesTable) {
+        return [];
+      }
+      
+      let items = this.results.vegetationIndicesTable;
       
       // Apply search filter
       if (this.vegIndexSearch) {
@@ -639,7 +630,15 @@ export default {
     textureHeaders() {
       return [
         { text: 'Feature', value: 'feature' },
-        { text: 'Value', value: 'value' }
+        { text: 'Band', value: 'band' },
+        { text: 'Texture Type', value: 'texture_type' },
+        { text: 'Mean', value: 'mean' },
+        { text: 'Std', value: 'std' },
+        { text: 'Min', value: 'min' },
+        { text: 'Max', value: 'max' },
+        { text: '25%', value: 'q25' },
+        { text: '50%', value: 'median' },
+        { text: '75%', value: 'q75' }
       ];
     },
     
@@ -656,14 +655,36 @@ export default {
       );
     },
 
-    textureItems_DB() {
-      const dbTable = this.getTextureFeaturesTableFromDB();
-      return dbTable;
+
+
+    // Method to get texture features table from database
+    filteredTextureItemsDB() {
+      if (!this.results || !this.results.textureFeaturesTable){
+        console.log('filteredTextureItemsDB: no textureFeaturesTable');
+        return [];
+      }
+      
+      return this.results.textureFeaturesTable.map(item => ({
+        feature: item.feature,
+        band: item.band,
+        texture_type: item.texture_type,
+        mean: item.mean,
+        std: item.std,
+        min: item.min,
+        max: item.max,
+        q25: item.q25,
+        median: item.median,
+        q75: item.q75
+      }));
     },
     
     // Filtered and sorted texture features
     filteredTextureItems() {
-      let items = this.textureItems_DB;
+      if (!this.results || !this.results.textureFeaturesTable) {
+        return [];
+      }
+      
+      let items = this.results.textureFeaturesTable;
       
       // Apply search filter
       if (this.textureSearch) {
@@ -736,24 +757,7 @@ export default {
     },
     
     
-    // Available features for timeline
-    availableFeatures() {
-      if (!this.timelineConfig.featureType) return [];
-      
-      if (this.timelineConfig.featureType === 'vegetation') {
-        return this.vegIndexList;
-      } else if (this.timelineConfig.featureType === 'texture') {
-        return ['color', 'green', 'nir', 'pca', 'red_edge', 'red'];
-      } else if (this.timelineConfig.featureType === 'morphology') {
-        return ['area', 'perimeter', 'circularity', 'aspect_ratio', 'compactness'];
-      }
-      return [];
-    },
-    
-    // Check if chart can be generated
-    canGenerateChart() {
-      return this.timelineConfig.featureType && this.timelineConfig.specificFeature;
-    }
+
   },
   
   methods: {
@@ -883,136 +887,6 @@ export default {
       }
     },
     
-    // Timeline methods
-    onFeatureTypeChange() {
-      this.timelineConfig.specificFeature = '';
-    },
-    
-    async generateTimelineChart() {
-      try {
-        const plantId = this.getDisplayText(this.plantId);
-        const species = this.species;
-        
-        // Import the API function
-        const { getPlantTimeline } = await import('../api.js');
-        
-        // Get timeline data from API
-        const timelineData = await getPlantTimeline(species, plantId);
-        
-        // Show timeline modal
-        this.timelineData = timelineData;
-        this.showTimelineModal = true;
-        
-      } catch (error) {
-        console.error('Error generating timeline chart:', error);
-        alert('Error generating timeline chart. Please try again.');
-      }
-    },
-
-    // Database integration methods
-    async loadDatabaseData() {
-      if (!this.species || !this.plantId || !this.analysisDate) {
-        console.log('Missing required data for database query');
-        return;
-      }
-      
-      this.isLoading = true;
-      try {
-        const plantId = this.getDisplayText(this.plantId);
-        const date = this.getDisplayText(this.analysisDate);
-        
-        // Import the API function
-        const { getDatabaseData } = await import('../api.js');
-        
-        // Get all tab data from the database
-        const tabData = await getDatabaseData(this.species, plantId, date);
-        
-        // Update the database data
-        this.dbData = {
-          mainImages: tabData.images || {},
-          textureImages: tabData.texture_images || {},
-          vegetationIndicesImages: tabData.vegetation_indices_images || {},
-          vegetationIndicesTable: tabData.vegetation_indices_table || [],
-          textureFeaturesTable: tabData.texture_features_table || []
-        };
-        
-        console.log('Database data loaded:', this.dbData);
-        
-      } catch (error) {
-        console.error('Error loading database data:', error);
-        // Fall back to existing results if database fails
-      } finally {
-        this.isLoading = false;
-      }
-    },
-    
-    // Method to get main images from database
-    getMainImagesFromDB() {
-      if (!this.dbData.mainImages) return [];
-      
-      const keys = ['original', 'mask', 'overlay', 'segmented'];
-      return keys
-        .filter(key => this.dbData.mainImages[key])
-        .map(key => ({
-          label: this.capitalize(key),
-          key: key,
-          url: this.dbData.mainImages[key]
-        }));
-    },
-    
-    // Method to get texture images from database
-    getTextureImagesFromDB() {
-      if (!this.dbData.textureImages) return [];
-      
-      return Object.entries(this.dbData.textureImages).map(([label, url]) => ({
-        label: label.replace(/_/g, ' ').replace(/\b\w/g, l => l.toLowerCase()), //ex: color_orig -> color orig
-        url: url 
-      }));
-    },
-    
-    // Method to get vegetation indices images from database
-    getVegetationIndicesImagesFromDB() {
-      if (!this.dbData.vegetationIndicesImages) return [];
-      
-      return Object.entries(this.dbData.vegetationIndicesImages).map(([index, url]) => ({
-        label: index, //ex: NDVI 
-        url: url
-      }));
-    },
-    
-    // Method to get vegetation indices table from database
-    getVegetationIndicesTableFromDB() {
-      if (!this.dbData.vegetationIndicesTable) return [];
-      
-      return this.dbData.vegetationIndicesTable.map(item => ({
-        index: item.index,
-        mean: item.mean,
-        std: item.std,
-        min: item.min,
-        max: item.max,
-        q25: item.q25,
-        median: item.median,
-        q75: item.q75
-      }));
-    },
-    
-    // Method to get texture features table from database
-    getTextureFeaturesTableFromDB() {
-      if (!this.dbData.textureFeaturesTable) return [];
-      
-      return this.dbData.textureFeaturesTable.map(item => ({
-        feature: item.feature,
-        band: item.band,
-        texture_type: item.texture_type,
-        mean: item.mean,
-        std: item.std,
-        min: item.min,
-        max: item.max,
-        q25: item.q25,
-        median: item.median,
-        q75: item.q75
-      }));
-    },
   },
   
   emits: ['export', 'share']
@@ -1197,7 +1071,7 @@ export default {
   border: none;
   color: rgba(255, 255, 255, 0.7);
   cursor: pointer;
-  font-size: 18px;
+  font-size: 15px;
   font-weight: 800;
   white-space: nowrap;
   transition: all 0.2s ease;
@@ -1676,51 +1550,4 @@ export default {
   cursor: not-allowed;
   transform: none;
 }
-
-/* Timeline Modal Styles */
-.timeline-modal {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: rgba(0, 0, 0, 0.9);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  z-index: 2000;
-  backdrop-filter: blur(10px);
-}
-
-.timeline-modal-content {
-  position: relative;
-  width: 95%;
-  height: 95%;
-  background: #ffffff;
-  border-radius: 12px;
-  overflow: hidden;
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
-}
-
-.timeline-modal-header {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 20px;
-  background: #000000;
-  color: white;
-  z-index: 10;
-}
-
-.timeline-modal-header h2 {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 600;
-}
-
 </style>
