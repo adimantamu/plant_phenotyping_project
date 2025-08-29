@@ -18,8 +18,8 @@ ls -l /app/backend/db/migrations/versions || echo "No Alembic version files foun
 # echo "Running Alembic migrations..."
 # alembic --config /app/backend/db/alembic.ini upgrade head
 
-# Run the sync script before starting the backend
-python /app/scripts/sync_s3_to_db.py
+# Only run sync script if explicitly requested
+# python /app/scripts/sync_s3_to_db.py
 
 # If there are arguments, run them (for celery, etc.)
 if [ $# -gt 0 ]; then

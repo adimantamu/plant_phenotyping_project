@@ -3,8 +3,6 @@ services:
     build:
       context: ../../
       dockerfile: docker/backend-api/Dockerfile.api
-    env_file:
-      - ../common/env.txt
     environment:
       DB_CONNECTION_STRING: ${DB_DEV_CONNECTION_STRING}
       ENVIRONMENT: development
@@ -42,7 +40,7 @@ services:
     ports:
       - "3306:3306"
     volumes:
-      - ../../../docker_artifacts/mysql_data/dev:/var/lib/mysql
+      - mysql_data_dev:/var/lib/mysql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       interval: 30s
@@ -65,7 +63,7 @@ services:
     build:
       context: ../..
       dockerfile: docker/backend-api/Dockerfile.api
-    command: ["/bin/bash", "-c", "while true; do python /app/scripts/sync_s3_to_db.py; sleep 600; done"]
+    command: ["/bin/bash", "-c", "while true; do python /app/scripts/sync_s3_to_db.py || echo 'Sync failed, retrying in 600s'; sleep 600; done"]
     environment:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
@@ -94,13 +92,10 @@ services:
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
-    env_file:
-      - ../common/env.txt
     deploy:
       replicas: 1
     restart: unless-stopped
 
 # Removed postgres and pgadmin services. MySQL is now used for the database.
-# Remove the volumes section since we're using bind mounts
-# volumes:
-#   mysql_data_dev:
+volumes:
+  mysql_data_dev:
