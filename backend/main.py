@@ -3,11 +3,11 @@
 import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from backend.api import plant_analysis_api
+from backend.api import plant_analysis_api, upload_api
 
 # 🔧 New imports for DB setup
 from backend.db.models import Base
-from backend.db.session import engine
+from backend.db.database import engine
 
 # Enable debug-level logging
 logging.basicConfig(level=logging.DEBUG)
@@ -38,3 +38,4 @@ async def health():
 
 # Register routes
 app.include_router(plant_analysis_api.router, prefix="/api")
+app.include_router(upload_api.router, prefix="/api")

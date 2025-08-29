@@ -22,7 +22,7 @@ services:
       - ../backend-api/entrypoint.sh:/app/entrypoint.sh
     entrypoint: ./entrypoint.sh
     depends_on:
-      postgres_app_dev:
+      mysql_app_dev:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000"]
@@ -31,19 +31,20 @@ services:
       retries: 10
     restart: unless-stopped
 
-  postgres_app_dev:
-    image: postgres:latest
+  mysql_app_dev:
+    image: docker.io/library/mysql:8
     environment:
-      POSTGRES_USER: ${POSTGRES_DEV_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_DEV_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DEV_DB}
+      MYSQL_USER: ${MYSQL_DEV_USER}
+      MYSQL_PASSWORD: ${MYSQL_DEV_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DEV_DB}
+      MYSQL_ROOT_PASSWORD: rootpassword
       HF_TOKEN: ${HF_TOKEN}
     ports:
-      - "5434:5432"
+      - "3306:3306"
     volumes:
-      - postgres_data_dev:/var/lib/postgresql/data
+      - ../../../docker_artifacts/mysql_data/dev:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_DEV_USER} -d ${POSTGRES_DEV_DB}"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -77,7 +78,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:alpine
+    image: docker.io/library/redis:alpine
     ports:
       - "6379:6379"
     restart: unless-stopped
@@ -99,19 +100,7 @@ services:
       replicas: 1
     restart: unless-stopped
 
-  # pgadmin2:
-  #   image: dpage/pgadmin4
-  #   environment:
-  #     PGADMIN_DEFAULT_EMAIL: admin@admin.com
-  #     PGADMIN_DEFAULT_PASSWORD: admin
-  #     PGADMIN_CONFIG_LOG_FILE: /tmp/pgadmin4.log
-  #   ports:
-  #     - "5050:80"
-  #   depends_on:
-  #     - postgres_app_dev
-  #   volumes:
-  #     - ./pgadmin-logs:/var/log/pgadmin
-  #   restart: unless-stopped
-
-volumes:
-  postgres_data_dev:
+# Removed postgres and pgadmin services. MySQL is now used for the database.
+# Remove the volumes section since we're using bind mounts
+# volumes:
+#   mysql_data_dev:

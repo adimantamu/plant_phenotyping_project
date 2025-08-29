@@ -13,6 +13,13 @@ matplotlib.use("Agg")  # safe for headless servers
 import matplotlib.pyplot as plt
 
 from PIL import Image
+import numpy as np
+from src.data_loader import load_single_frame_from_s3
+from src.composite import create_composites, convert_to_uint8
+from src.features import compute_veg_indices, compute_veg_index_features, VEG_INDEX_CHANNELS
+from src.morphology import detect_and_return_morphology
+from src.feature_texture import analyze_texture_features, compute_texture_features
+
 from torchvision import transforms
 from transformers import AutoModelForImageSegmentation
 from huggingface_hub import login
@@ -26,6 +33,9 @@ from src.morphology import create_morphology_outputs  # NEW
 # -----------------------------
 # Auth: Hugging Face (if token present)
 # -----------------------------
+S3_BUCKET = "plant-analysis-data"
+S3_PREFIX = "results/{species}_results/{plant_id}/{date}/"
+
 hf_token = os.getenv("HF_TOKEN")
 if hf_token:
     try:
