@@ -27,5 +27,14 @@ app.add_middleware(
 # 🔧 Create database tables
 Base.metadata.create_all(bind=engine)
 
+# Health and root endpoints for container healthcheck
+@app.get("/")
+async def root():
+    return {"status": "ok"}
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
+
 # Register routes
 app.include_router(plant_analysis_api.router, prefix="/api")

@@ -4,7 +4,7 @@ services:
       context: ../../
       dockerfile: docker/backend-api/Dockerfile.api
     env_file:
-      - ../common/.env
+      - ../common/env.txt
     environment:
       DB_CONNECTION_STRING: ${DB_DEV_CONNECTION_STRING}
       ENVIRONMENT: development
@@ -25,7 +25,7 @@ services:
       postgres_app_dev:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8001"]
+      test: ["CMD", "curl", "-f", "http://localhost:8000"]
       interval: 30s
       timeout: 10s
       retries: 10
@@ -86,7 +86,7 @@ services:
     build:
       context: ../..
       dockerfile: docker/backend-api/Dockerfile.api
-    command: celery -A backend.tasks worker --loglevel=info
+    command: celery -A backend.tasks worker --loglevel=info --concurrency=2
     depends_on:
       - redis
       - backend-api
@@ -94,9 +94,9 @@ services:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
     env_file:
-      - ../common/.env
+      - ../common/env.txt
     deploy:
-      replicas: 4
+      replicas: 1
     restart: unless-stopped
 
   # pgadmin2:

@@ -4,6 +4,9 @@ import os
 from backend.celery_worker import celery_app
 from backend.services.pipeline_runner import process_plant_image
 
+# Expose Celery app under the conventional name so `celery -A backend.tasks` finds it
+app = celery_app
+
 @celery_app.task
 def analyze_plant_task(bucket, key):
     s3 = boto3.client('s3')
