@@ -5,14 +5,20 @@ from datetime import datetime
 import pandas as pd
 import sys
 
-project_root = "/home/grads/n/nazaro/Desktop/Github_repo/Plant_Analysis_tool"
-sys.path.insert(0, project_root)
+# Try to detect if we're running inside Docker or locally
+if os.path.exists("/app"):
+    # Running inside Docker container
+    project_root = "/app"
+    sys.path.insert(0, project_root)
+    save_folder = "/app/backend/db/resources"
+else:
+    # Running locally
+    project_root = "/home/grads/f/fahimehorvatinia/repo destination/Plant_Analysis_tool"
+    sys.path.insert(0, project_root)
+    save_folder = "/home/grads/f/fahimehorvatinia/repo destination/Plant_Analysis_tool/backend/db/resources"
 
 from backend.db.models import Plant, ProcessedData, VegetationIndexTimeline, TextureTimeline, MorphologyTimeline, VEGETATION_INDICES, TEXTURE_FEATURES
 from backend.db.database import SessionLocal
-
-# --- Config ---
-save_folder = "/home/grads/n/nazaro/Desktop/Github_repo/Plant_Analysis_tool/backend/db/resources"
 save_path = os.path.join(save_folder, "Sorghum_veg_texture_combined.csv")
 morphology_path = os.path.join(save_folder, "Sorghum_morphology.csv")
 

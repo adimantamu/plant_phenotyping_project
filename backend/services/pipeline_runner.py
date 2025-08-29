@@ -99,12 +99,12 @@ def save_morph_csv(morph_results, bucket, key):
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 try:
     RMBG = (AutoModelForImageSegmentation
-            .from_pretrained("briaai/RMBG-2.0", trust_remote_code=True)
+            .from_pretrained("briaai/RMBG-1.4", trust_remote_code=True)
             .eval()
             .to(DEVICE))
 except Exception as e:
     RMBG = None
-    print(f"[WARN] Could not load RMBG-2.0 model: {e}")
+    print(f"[WARN] Could not load RMBG-1.4 model: {e}")
 
 TRANSFORM_IMAGE = transforms.Compose([
     transforms.Resize((1024, 1024)),
