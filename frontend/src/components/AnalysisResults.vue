@@ -112,8 +112,42 @@
               </div>
             </div>
 
-            <!-- Vegetation Indices Table Tab -->
+            <!-- Morphological Images Tab -->
             <div v-else-if="activeTab === 3" class="tab-panel">
+              <div class="tab-header">
+                <h3>Morphological Images</h3>
+                <button v-if="morphologicalImages.length" @click="downloadAllImages()" class="download-all-btn">
+                  Download All Images
+                </button>
+              </div>
+              <div v-if="morphologicalImages.length">
+                <div class="image-grid">
+                  <div v-for="img in morphologicalImages" :key="img.label" class="image-item">
+                    <h4 class="image-title">{{ img.label }}</h4>
+                    <img 
+                      :src="img.url" 
+                      :alt="img.label" 
+                      class="result-image clickable" 
+                      @click="openImageModal(img)"
+                      @error="handleImageError($event, img.key)"
+                      @load="img.loaded = true"
+                    />
+                    <div v-if="!img.loaded" class="image-loading">
+                      <div class="loading-spinner"></div>
+                      <p>Loading...</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div v-else class="no-images-message">
+                <h4>No Morphological Images Available</h4>
+                <p>No morphological images were found for this plant and date.</p>
+                <p><strong>Debug Info:</strong> Plant ID: {{ getDisplayText(plantId) }}, Date: {{ getDisplayText(analysisDate) }}</p>
+              </div>
+            </div>
+
+            <!-- Vegetation Indices Table Tab -->
+            <div v-else-if="activeTab === 4" class="tab-panel">
               <div class="tab-header">
                 <h3>Vegetation Indices Table</h3>
                 <button @click="downloadCSV('vegIndex')" class="download-btn">
@@ -157,7 +191,7 @@
             </div>
 
             <!-- Texture Features Table Tab -->
-            <div v-else-if="activeTab === 4" class="tab-panel">
+            <div v-else-if="activeTab === 5" class="tab-panel">
               <div class="tab-header">
                 <h3>Texture Features Table</h3>
                 <button @click="downloadCSV('texture')" class="download-btn">
@@ -200,7 +234,7 @@
             </div>
 
             <!-- Morphological Features Table Tab -->
-            <div v-else-if="activeTab === 5" class="tab-panel">
+            <div v-else-if="activeTab === 6" class="tab-panel">
               <div class="tab-header">
                 <h3>Morphological Features Table</h3>
                 <button @click="downloadCSV('morph')" class="download-btn">
@@ -243,7 +277,7 @@
             </div>
 
             <!-- Plant Timeline Tab -->
-            <div v-else-if="activeTab === 6" class="tab-panel timeline-tab">
+            <div v-else-if="activeTab === 7" class="tab-panel timeline-tab">
               <PlantTimeline 
                 :species="species"
                 :plant-id="plantId"
@@ -355,6 +389,7 @@ export default {
         { label: 'Images', key: 'images' },
         { label: 'Texture Images', key: 'texture-images' },
         { label: 'Vegetation Indices Images', key: 'veg-indices-images' },
+        { label: 'Morphological Images', key: 'morphological-images' },
         { label: 'Vegetation Indices Table', key: 'veg-indices-table' },
         { label: 'Texture Features Table', key: 'texture-features-table' },
         { label: 'Morphological Features Table', key: 'morphological-features-table' },
@@ -501,6 +536,61 @@ export default {
         console.log('textureImages_DB: no images found');
       }
       return dbImages;
+    },
+    
+    morphologicalImages() {
+      if (!this.results || !this.plantId || !this.analysisDate) {
+        console.log('morphologicalImages: missing required data');
+        return [];
+      }
+      
+      // Get the species name from props
+      const speciesName = this.species;
+      const plantId = this.getDisplayText(this.plantId);
+      const dateStr = this.getDisplayText(this.analysisDate);
+      
+      if (!speciesName || !plantId || !dateStr) {
+        console.log('morphologicalImages: missing species, plantId, or date');
+        return [];
+      }
+      
+      // Construct the S3 base path for morphological images
+      const s3BaseUrl = process.env.VUE_APP_S3_BASE_URL || 'https://your-s3-bucket.s3.amazonaws.com';
+      const basePath = `${s3BaseUrl}/results/${speciesName}_results/timeline_images/${plantId}/morphology/${dateStr}`;
+      
+      // Define the expected morphological image types based on morphology.py output
+      const morphologicalImageTypes = [
+        'skeleton',
+        'branch_pts', 
+        'tip_pts',
+        'segmented_id',
+        'path_lengths',
+        'euclidean_lengths',
+        'curvature',
+        'angles',
+        'tangent_angles',
+        'insertion_angles',
+        'size_analysis',
+        'filled_segments',
+        'pruned_200',
+        'pruned_100',
+        'pruned_50',
+        'pruned_30',
+        'pruned_10'
+      ];
+      
+      // Create image objects for each expected type
+      const images = morphologicalImageTypes.map(type => ({
+        label: type.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+        key: type,
+        url: `${basePath}/${type}.png`,
+        loaded: false
+      }));
+      
+      console.log(`morphologicalImages: generated ${images.length} image URLs for ${plantId} on ${dateStr}`);
+      console.log(`morphologicalImages: base path: ${basePath}`);
+      
+      return images;
     },
     
     vegetationIndicesImages() {
@@ -739,6 +829,8 @@ export default {
       
       let items = this.results.morphologyFeaturesTable;
       console.log('filteredMorphItems: processing items:', items);
+
+      console.log('filteredMorphItems: items:', items);
       
       // Apply search filter
       if (this.morphSearch) {
@@ -893,6 +985,23 @@ export default {
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
+      }
+    },
+    
+    handleImageError(event, imageType) {
+      // Handle image loading errors for morphological images
+      console.warn(`Failed to load morphological image: ${imageType}`);
+      const imgElement = event.target;
+      imgElement.style.display = 'none';
+      
+      // Optionally show a placeholder or error message
+      const parent = imgElement.parentElement;
+      if (parent) {
+        const errorMsg = document.createElement('div');
+        errorMsg.className = 'image-error';
+        errorMsg.innerHTML = `<p>Image not available: ${imageType}</p>`;
+        errorMsg.style.cssText = 'color: #fbbf24; text-align: center; padding: 20px; font-style: italic;';
+        parent.appendChild(errorMsg);
       }
     },
     
@@ -1558,5 +1667,45 @@ export default {
   color: rgba(255, 255, 255, 0.5);
   cursor: not-allowed;
   transform: none;
+}
+
+/* Morphological Images Loading and Error States */
+.image-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.loading-spinner {
+  width: 30px;
+  height: 30px;
+  border: 3px solid rgba(255, 255, 255, 0.3);
+  border-top: 3px solid #4ade80;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+  margin-bottom: 10px;
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.image-error {
+  color: #fbbf24;
+  text-align: center;
+  padding: 20px;
+  font-style: italic;
+  background: rgba(251, 191, 36, 0.1);
+  border-radius: 8px;
+  margin-top: 10px;
+}
+
+.image-error p {
+  margin: 0;
+  font-size: 14px;
 }
 </style>

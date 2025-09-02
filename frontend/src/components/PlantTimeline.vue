@@ -50,7 +50,7 @@
             <div class="loading-spinner"></div>
             <p>Loading timeline data...</p>
           </div>
-          <div v-else-if="!vegetationData && !textureData" class="no-data-overlay">
+          <div v-else-if="!vegetationData || !textureData" class="no-data-overlay">
             <p>No timeline data available</p>
             <button @click="refreshData" class="retry-btn">Retry</button>
           </div>

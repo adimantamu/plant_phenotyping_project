@@ -373,7 +373,7 @@ for idx, row in df.iterrows():
                         q75=float(stats['q75']),
                         min=float(stats['min']),
                         max=float(stats['max']),
-                        texture_image_key=f"{S3_BASE_URL}/{species_name}_results/{plant_id}/{date_str}/texture/{band_name}/{texture_type}.png"
+                        texture_image_key=f"{S3_BASE_URL}/results/{species_name}_results/{plant_id}/{date_str}/texture/{band_name}/{texture_type}.png"
                     )
                     session.merge(texture_timeline)
                     added_tex_timeline += 1
@@ -417,7 +417,7 @@ for idx, row in df.iterrows():
                 morph_segment_angle=morphology_features['morph_segment_angle'],
                 morph_segment_tangent_angle=morphology_features['morph_segment_tangent_angle'],
                 morph_segment_insertion_angle=morphology_features['morph_segment_insertion_angle'],
-                morphology_image_key=f"{S3_BASE_URL}/results/{species_name}_results/{plant_id}/{date_str}/morphology.png"
+                morphology_image_key=f"{S3_BASE_URL}/results/{species_name}_results/timeline_images/{plant_id}/{date_str}/morphology/"
             )
             session.merge(morph_timeline)
             added_morph_timeline += 1
