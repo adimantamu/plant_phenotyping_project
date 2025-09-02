@@ -5,20 +5,16 @@ from datetime import datetime
 import pandas as pd
 import sys
 
-# Try to detect if we're running inside Docker or locally
-if os.path.exists("/app"):
-    # Running inside Docker container
-    project_root = "/app"
-    sys.path.insert(0, project_root)
-    save_folder = "/app/backend/db/resources"
-else:
-    # Running locally
-    project_root = "/home/grads/f/fahimehorvatinia/repo destination/Plant_Analysis_tool"
-    sys.path.insert(0, project_root)
-    save_folder = "/home/grads/f/fahimehorvatinia/repo destination/Plant_Analysis_tool/backend/db/resources"
+# Get the current directory and add the parent directory to Python path
+current_dir = os.path.dirname(os.path.abspath(__file__))
+project_root = os.path.dirname(current_dir)
+sys.path.insert(0, project_root)
 
 from backend.db.models import Plant, ProcessedData, VegetationIndexTimeline, TextureTimeline, MorphologyTimeline, VEGETATION_INDICES, TEXTURE_FEATURES
 from backend.db.database import SessionLocal
+
+# --- Config ---
+save_folder = os.path.join(project_root, "backend", "db", "resources")
 save_path = os.path.join(save_folder, "Sorghum_veg_texture_combined.csv")
 morphology_path = os.path.join(save_folder, "Sorghum_morphology.csv")
 
@@ -288,17 +284,26 @@ added_veg_timeline = 0
 added_tex_timeline = 0
 added_morph_timeline = 0
 
+# Dictionary to track dates captured for each plant
+plant_dates = {}
+
 for idx, row in df.iterrows():
     try:
         raw_id = row['plant_id']
         plant_id, date_str, frame = parse_plant_id(raw_id)
         date_captured = datetime.strptime(date_str, "%Y-%m-%d").date()
         
+        # Track dates for each plant
+        full_plant_id = f"{species_name}_{plant_id}"
+        if full_plant_id not in plant_dates:
+            plant_dates[full_plant_id] = set()
+        plant_dates[full_plant_id].add(date_captured)
+        
         # Insert Plant if not exists
         if plant_id not in added_plants:
-            plant = session.query(Plant).filter_by(id=plant_id).first()
+            plant = session.query(Plant).filter_by(id=full_plant_id).first()
             if not plant:
-                plant = Plant(id=f"{species_name}_{plant_id}", name=None, species=species_name)
+                plant = Plant(id=full_plant_id, name=None, species=species_name)
                 session.add(plant)
                 session.commit()
             added_plants.add(plant_id)
@@ -431,9 +436,25 @@ for idx, row in df.iterrows():
         print(f"Error processing row {idx}: {e}")
         session.rollback()
 
+# Update plants with their captured dates
+print("\nUpdating plants with captured dates...")
+for plant_id, dates in plant_dates.items():
+    try:
+        plant = session.query(Plant).filter_by(id=plant_id).first()
+        if plant:
+            # Convert set of dates to sorted list of date strings
+            dates_list = sorted([date.isoformat() for date in dates])
+            plant.dates_captured = dates_list
+            session.commit()
+            print(f"Updated {plant_id} with {len(dates)} captured dates")
+    except Exception as e:
+        print(f"Error updating dates for {plant_id}: {e}")
+        session.rollback()
+
 session.close()
 print(f"Database population complete!")
 print(f"  Plants added/updated: {len(added_plants)}")
+print(f"  Plants with captured dates: {len(plant_dates)}")
 print(f"  ProcessedData records: {added_processed}")
 print(f"  VegetationIndexTimeline entries: {added_veg_timeline}")
 print(f"  TextureTimeline entries: {added_tex_timeline}")

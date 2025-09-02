@@ -8,7 +8,7 @@
         </div>
         <div class="header-buttons">
           <button 
-            v-if="timelineData" 
+            v-if="vegetationData || textureData" 
             @click="refreshData" 
             :disabled="isLoadingTimeline"
             class="refresh-btn"
@@ -18,7 +18,7 @@
             <span v-else>↻</span>
           </button>
           <button 
-            v-if="timelineData && hasImages" 
+            v-if="(vegetationData || textureData) && hasImages" 
             @click="toggleImages" 
             class="images-btn"
             :class="{ 'active': showImages }"
@@ -50,7 +50,7 @@
             <div class="loading-spinner"></div>
             <p>Loading timeline data...</p>
           </div>
-          <div v-else-if="!timelineData" class="no-data-overlay">
+          <div v-else-if="!vegetationData && !textureData" class="no-data-overlay">
             <p>No timeline data available</p>
             <button @click="refreshData" class="retry-btn">Retry</button>
           </div>
@@ -58,7 +58,7 @@
         </div>
         
         <!-- Configuration Panel -->
-        <div class="config-panel" :class="{ 'disabled': isLoadingTimeline || !timelineData }">
+        <div class="config-panel" :class="{ 'disabled': isLoadingTimeline || (!vegetationData && !textureData) }">
           <h3>Display Configuration</h3>
           
           <!-- Feature Selection -->
@@ -202,7 +202,7 @@
 
 <script>
 import Chart from 'chart.js/auto';
-import { getPlantTimeline } from '@/api.js';
+import { getVegetationTimeline, getTextureTimeline } from '@/api.js';
 
 export default {
   name: 'PlantTimeline',
@@ -225,7 +225,8 @@ export default {
     return {
       chart: null,
       loading: false,
-      timelineData: null,
+      vegetationData: null,
+      textureData: null,
       isLoadingTimeline: false,
       selectedFeatureType: 'vegetation',
       selectedFeature: 'NDVI',
@@ -313,9 +314,8 @@ export default {
     },
 
     availableDates() {
-      if (!this.timelineData) return [];
-      const vegDates = this.timelineData.vegetation_timeline?.map(v => v.date) || [];
-      const textureDates = this.timelineData.texture_timeline?.map(t => t.date) || [];
+      const vegDates = this.vegetationData?.map(v => v.date) || [];
+      const textureDates = this.textureData?.map(t => t.date) || [];
       return [...new Set([...vegDates, ...textureDates])].sort();
     },
 
@@ -325,11 +325,10 @@ export default {
   },
   
   watch: {
-    timelineData: {
+    vegetationData: {
       handler(newData) {
-        console.log('PlantTimeline: timelineData changed:', newData);
+        console.log('PlantTimeline: vegetationData changed:', newData);
         if (newData) {
-          console.log('PlantTimeline: Data is valid, initializing...');
           this.initializeDates();
           this.updateAvailableFeatures();
           
@@ -348,8 +347,21 @@ export default {
           } else if (this.chart) {
             this.updateChart();
           }
-        } else {
-          console.log('PlantTimeline: No valid data available yet');
+        }
+      },
+      immediate: true
+    },
+    
+    textureData: {
+      handler(newData) {
+        console.log('PlantTimeline: textureData changed:', newData);
+        if (newData) {
+          this.initializeDates();
+          this.updateAvailableFeatures();
+          
+          if (this.chart) {
+            this.updateChart();
+          }
         }
       },
       immediate: true
@@ -365,7 +377,7 @@ export default {
   // Use activated hook for when component becomes visible (useful for tab switching)
   activated() {
     // If no data is loaded yet, load it
-    if (!this.timelineData && !this.isLoadingTimeline) {
+    if ((!this.vegetationData && !this.textureData) && !this.isLoadingTimeline) {
       this.loadTimelineData();
     }
   },
@@ -384,9 +396,22 @@ export default {
       
       try {
         console.log('Loading timeline data for:', this.species, this.plantId.value);
-        const response = await getPlantTimeline(this.species, this.plantId.value);
-        this.timelineData = response;
-        console.log('Timeline data loaded:', response);
+        
+        // Load vegetation data for the selected feature
+        if (this.selectedFeatureType === 'vegetation' && this.selectedFeature) {
+          const vegResponse = await getVegetationTimeline(this.species, this.plantId.value, this.selectedFeature);
+          this.vegetationData = vegResponse;
+          console.log('Vegetation data loaded:', vegResponse);
+        }
+        
+        // Load texture data for the selected band and type
+        if (this.selectedFeatureType === 'texture' && this.selectedTextureBand && this.selectedTextureType) {
+          const textureResponse = await getTextureTimeline(this.species, this.plantId.value, this.selectedTextureBand, this.selectedTextureType);
+          this.textureData = textureResponse;
+          console.log('Texture data loaded:', textureResponse);
+        }
+        
+        
       } catch (error) {
         console.error('Error loading timeline data:', error);
       } finally {
@@ -396,7 +421,6 @@ export default {
     
     refreshData() {
       this.loadTimelineData(); // Reload data
-
     },
     
     initializeChart() {
@@ -549,10 +573,8 @@ export default {
     },
     
     initializeDates() {
-      if (!this.timelineData) return;
-      
-      const vegDates = this.timelineData.vegetation_timeline?.map(v => v.date) || [];
-      const textureDates = this.timelineData.texture_timeline?.map(t => t.date) || [];
+      const vegDates = this.vegetationData?.map(v => v.date) || [];
+      const textureDates = this.textureData?.map(t => t.date) || [];
       
       const allDates = [...new Set([...vegDates, ...textureDates])].sort();
       
@@ -567,40 +589,32 @@ export default {
     },
     
     updateAvailableFeatures() {
-      if (!this.timelineData) {
-        this.availableFeatures = [];
-        return;
-      }
-      
       if (this.selectedFeatureType === 'vegetation') {
-        const vegTimeline = this.timelineData.vegetation_timeline || [];
-        this.availableFeatures = [...new Set(
-          vegTimeline.map(v => v.index_type)
-        )];
+        // For vegetation, we use the predefined list since we load data per index
+        this.availableFeatures = this.vegIndexList;
       } else if (this.selectedFeatureType === 'texture') {
-        const textureTimeline = this.timelineData.texture_timeline || [];
-        this.availableFeatures = [...new Set(
-          textureTimeline.map(t => t.band_name)
-        )];
+        // For texture, we need to determine available bands
+        // This could be enhanced to load available bands from the API
+        this.availableFeatures = ['color', 'green', 'nir', 'pca', 'red_edge', 'red'];
       } else {
         this.availableFeatures = [];
       }
     },
     
     updateTextureFeatures() {
-      if (!this.timelineData || !this.selectedTextureBand) {
+      if (!this.selectedTextureBand) {
         this.availableTextureTypes = [];
         return;
       }
       
-      const textureTimeline = this.timelineData.texture_timeline || [];
-      this.availableTextureTypes = [...new Set(
-        textureTimeline
-          .filter(t => t.band_name === this.selectedTextureBand)
-          .map(t => t.texture_type)
-      )];
-      
+      // Predefined texture types - this could be enhanced to load from API
+      this.availableTextureTypes = ['orig', 'lbp', 'hog', 'lac1', 'lac2', 'lac3'];
       this.selectedTextureType = '';
+      
+      // Load data when texture band changes
+      if (this.selectedFeatureType === 'texture') {
+        this.loadTimelineData();
+      }
     },
     
     onFeatureTypeChange() {
@@ -608,15 +622,15 @@ export default {
       this.selectedTextureBand = '';
       this.selectedTextureType = '';
       this.updateAvailableFeatures();
-      this.updateChart();
+      this.loadTimelineData(); // Load new data when feature type changes
     },
     
     onFeatureChange() {
-      this.updateChart();
+      this.loadTimelineData(); // Load new data when feature changes
     },
     
     updateChart() {
-      if (!this.chart || !this.timelineData) return;
+      if (!this.chart) return;
       
       this.loading = true;
       
@@ -641,22 +655,14 @@ export default {
     },
     
     getChartData() {
-      if (!this.timelineData) return { labels: [], datasets: [] };
-      
       let timelineData = [];
       
       if (this.selectedFeatureType === 'vegetation') {
-        if (!this.selectedFeature) return { labels: [], datasets: [] };
-        const vegTimeline = this.timelineData.vegetation_timeline || [];
-        timelineData = vegTimeline
-          .filter(v => v.index_type === this.selectedFeature)
-          .filter(v => this.isDateInRange(v.date));
+        if (!this.selectedFeature || !this.vegetationData) return { labels: [], datasets: [] };
+        timelineData = this.vegetationData.filter(v => this.isDateInRange(v.date));
       } else if (this.selectedFeatureType === 'texture') {
-        if (!this.selectedTextureBand || !this.selectedTextureType) return { labels: [], datasets: [] };
-        const textureTimeline = this.timelineData.texture_timeline || [];
-        timelineData = textureTimeline
-          .filter(t => t.band_name === this.selectedTextureBand && t.texture_type === this.selectedTextureType)
-          .filter(t => this.isDateInRange(t.date));
+        if (!this.selectedTextureBand || !this.selectedTextureType || !this.textureData) return { labels: [], datasets: [] };
+        timelineData = this.textureData.filter(t => this.isDateInRange(t.date));
       }
       
       // Sort by date

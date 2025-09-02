@@ -3,6 +3,8 @@ services:
     build:
       context: ../../
       dockerfile: docker/backend-api/Dockerfile.api
+    env_file:
+      - ../common/.env
     environment:
       DB_CONNECTION_STRING: ${DB_DEV_CONNECTION_STRING}
       ENVIRONMENT: development
@@ -92,6 +94,8 @@ services:
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    env_file:
+      - ../common/.env
     deploy:
       replicas: 1
     restart: unless-stopped

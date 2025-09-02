@@ -15,12 +15,7 @@ export async function getPlantResults(species, plantId, date) {
   return res.data;
 }
 
-// Timeline API functions
-export async function getPlantTimeline(species, plantId) {
-  const url = `${API_BASE}/plant-timeline/${species}/${plantId}`;
-  const res = await axios.get(url);
-  return res.data;
-}
+
 
 export async function getVegetationTimeline(species, plantId, indexType) {
   const url = `${API_BASE}/plant-timeline/${species}/${plantId}/vegetation/${indexType}`;
@@ -36,6 +31,12 @@ export async function getTextureTimeline(species, plantId, bandName, textureType
 
 export async function getDatabaseData(species, plantId, date) {
   const url = `${API_BASE}/plant-database-data/${species}/${plantId}?date=${date}`;
+  const res = await axios.get(url);
+  return res.data;
+}
+
+export async function getAvailablePlants() {
+  const url = `${API_BASE}/available-plants`;
   const res = await axios.get(url);
   return res.data;
 }

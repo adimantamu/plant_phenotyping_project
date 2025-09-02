@@ -35,11 +35,12 @@
               <ConfigurableDropdown
                 v-model="selectedPlantId"                
                 :options="plantIdOptions"
-                :display-text="plantIdDisplayText"
+                :display-text="isLoadingPlants ? 'Loading plants...' : plantIdDisplayText"
                 label="Plant ID"
                 placeholder="Select Plant ID"
                 size="small"
                 :searchable="true"
+                :disabled="isLoadingPlants"
                 @change="handlePlantIdChange"
                 class="dropdown"
               />
@@ -50,11 +51,11 @@
               <ConfigurableDropdown
                 v-model="selectedDate"
                 :options="dateOptions"
-                :display-text="dateDisplayText"
+                :display-text="isLoadingDates ? 'Loading dates...' : dateDisplayText"
                 label="Analysis Date"
                 placeholder="Select Date"
                 size="small"
-                :disabled="!selectedPlantId"
+                :disabled="!selectedPlantId || isLoadingDates"
                 :searchable="true"
                 @change="handleDateChange"
                 class="dropdown"
@@ -188,7 +189,7 @@ import backgroundImage from '@/assets/greenhouse-img2.jpg'
 import ConfigurableButton from '../components/ConfigurableButton.vue'
 import ConfigurableDropdown from '@/components/ConfigurableDropdown.vue';
 import AnalysisResults from '../components/AnalysisResults.vue'
-import { getPlantResults, analyzePlant, getDatabaseData } from '@/api.js'
+import { getPlantResults, analyzePlant, getDatabaseData, getAvailablePlants } from '@/api.js'
 
 export default {
   name: 'PlantDetails',
@@ -221,33 +222,21 @@ export default {
       results: null,
       analysisFailed: false,
 
-      // Options data
-      plantIdOptions: Array.from({ length: 48 }, (_, i) => ({
-        label: `Plant ${i + 1}`,
-        value: `plant${i + 1}`
-      })),
+      // Options data - will be populated from database
+      plantIdOptions: [],
+      dateOptions: [],
       
-      dateOptions: [
-        { label: '2024-12-04', value: '2024-12-04' },
-        { label: '2024-12-10', value: '2024-12-10' },
-        { label: '2024-12-16', value: '2024-12-16' },
-        { label: '2025-01-13', value: '2025-01-13' },
-        { label: '2025-01-24', value: '2025-01-24' },
-        { label: '2025-01-31', value: '2025-01-31' },
-        { label: '2025-02-05', value: '2025-02-05' },
-        { label: '2025-02-14', value: '2025-02-14' },
-        { label: '2025-03-03', value: '2025-03-03' },
-        { label: '2025-03-12', value: '2025-03-12' },
-        { label: '2025-03-24', value: '2025-03-24' },
-        { label: '2025-04-01', value: '2025-04-01' },
-        { label: '2025-04-15', value: '2025-04-15' },
-        { label: '2025-04-16', value: '2025-04-16' },
-        { label: '2025-04-17', value: '2025-04-17' },
-        { label: '2025-04-21', value: '2025-04-21' }
-      ]
+      // Loading states
+      isLoadingPlants: false,
+      isLoadingDates: false
      
     };
   },
+  
+  async mounted() {
+    await this.loadPlantData();
+  },
+  
   computed: {
     backgroundImageStyle() {
       if (!this.backgroundImage) return {};
@@ -294,18 +283,107 @@ export default {
     }
   },
   methods: {
+    async loadPlantData() {
+      try {
+        this.isLoadingPlants = true;
+        const data = await getAvailablePlants();
+        
+        // Find plants for the current species
+        const speciesPlants = data.plants_by_species[this.species] || [];
+        
+        // Convert to dropdown options format and ensure numerical sorting
+        this.plantIdOptions = speciesPlants.map(plant => {
+          // Extract just the number from the plant ID (e.g., "plant1" -> "1")
+          const plantNumber = plant.id.replace(/\D/g, '');
+          return {
+            label: `Plant ${plantNumber}`,
+            value: plant.id
+          };
+        }).sort((a, b) => {
+          // Extract numbers from plant IDs for numerical sorting
+          const aNum = parseInt(a.value.replace(/\D/g, '')) || 0;
+          const bNum = parseInt(b.value.replace(/\D/g, '')) || 0;
+          return aNum - bNum;
+        });
+        
+        console.log(`Loaded ${this.plantIdOptions.length} plants for species ${this.species}`, speciesPlants);
+        
+      } catch (error) {
+        console.error('Error loading plant data:', error);
+        
+      } finally {
+        this.isLoadingPlants = false;
+      }
+    },
+    
+    async loadDateOptions(plantId) {
+      if (!plantId) {
+        this.dateOptions = [];
+        return;
+      }
+      
+      try {
+        this.isLoadingDates = true;
+        const data = await getAvailablePlants();
+        
+        // Find the specific plant
+        const speciesPlants = data.plants_by_species[this.species] || [];
+        const plant = speciesPlants.find(p => p.id === plantId.value);
+        
+        if (plant && plant.dates_captured) {
+          this.dateOptions = plant.dates_captured
+            .sort((a, b) => new Date(a) - new Date(b)) // Sort dates chronologically
+            .map(date => ({
+              label: date,
+              value: date
+            }));
+        } else {
+          this.dateOptions = [];
+        }
+        
+        console.log(`Loaded ${this.dateOptions.length} dates for ${plantId}`);
+        
+      } catch (error) {
+        console.error('Error loading date options:', error);
+        // Fallback to default dates if API fails
+        this.dateOptions = [
+          { label: '2024-12-04', value: '2024-12-04' },
+          { label: '2024-12-10', value: '2024-12-10' },
+          { label: '2024-12-16', value: '2024-12-16' },
+          { label: '2025-01-13', value: '2025-01-13' },
+          { label: '2025-01-24', value: '2025-01-24' },
+          { label: '2025-01-31', value: '2025-01-31' },
+          { label: '2025-02-05', value: '2025-02-05' },
+          { label: '2025-02-14', value: '2025-02-14' },
+          { label: '2025-03-03', value: '2025-03-03' },
+          { label: '2025-03-12', value: '2025-03-12' },
+          { label: '2025-03-24', value: '2025-03-24' },
+          { label: '2025-04-01', value: '2025-04-01' },
+          { label: '2025-04-15', value: '2025-04-15' },
+          { label: '2025-04-16', value: '2025-04-16' },
+          { label: '2025-04-17', value: '2025-04-17' },
+          { label: '2025-04-21', value: '2025-04-21' }
+        ];
+      } finally {
+        this.isLoadingDates = false;
+      }
+    },
+    
     goBack() {
       // Navigate back to home page using router
       this.$router.push({ name: 'HomePage' });
     },
 
-    handlePlantIdChange(plantId) {
+    async handlePlantIdChange(plantId) {
       console.log('Plant ID changed to:', plantId);
       // Update the selected plant ID
       this.selectedPlantId = plantId;
       // Clear date selection when plant ID changes
       this.selectedDate = null;
       this.results = null;
+      
+      // Load available dates for the selected plant
+      await this.loadDateOptions(plantId);
     },
 
     handleDateChange(date) {

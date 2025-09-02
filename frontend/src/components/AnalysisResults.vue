@@ -215,7 +215,7 @@
                   class="search-input"
                 />
               </div>
-              <div v-if="morphItems.length" class="table-container">
+              <div v-if="filteredMorphItems.length" class="table-container">
                 <table class="data-table">
                   <thead>
                     <tr>
@@ -715,21 +715,30 @@ export default {
     morphHeaders() {
       return [
         { text: 'Feature', value: 'feature' },
-        { text: 'Value', value: 'value' }
+        { text: 'Value', value: 'value' },
+        { text: 'Unit', value: 'unit' }
       ];
     },
     
-    // Table items for morphology features
+    // Table items for morphology features from database
     morphItems() {
-      return Object.entries(this.results?.morphology_features || {}).map(([feature, value]) => ({
-        feature,
-        value
-      }));
+      if (!this.results || !this.results.morphologyFeaturesTable) {
+        console.log('morphItems: no results or morphologyFeaturesTable');
+        return [];
+      }
+      console.log('morphItems: found morphology data:', this.results.morphologyFeaturesTable);
+      return this.results.morphologyFeaturesTable;
     },
     
     // Filtered and sorted morphological features
     filteredMorphItems() {
-      let items = this.morphItems;
+      if (!this.results || !this.results.morphologyFeaturesTable) {
+        console.log('filteredMorphItems: no results or morphologyFeaturesTable');
+        return [];
+      }
+      
+      let items = this.results.morphologyFeaturesTable;
+      console.log('filteredMorphItems: processing items:', items);
       
       // Apply search filter
       if (this.morphSearch) {

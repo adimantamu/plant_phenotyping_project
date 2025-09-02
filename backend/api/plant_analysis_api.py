@@ -18,7 +18,8 @@ from backend.celery_worker import celery_app
 import boto3
 import json
 from backend.db.database import get_db
-from backend.db.models import Plant, ProcessedData, VegetationIndexTimeline, TextureTimeline, VEGETATION_INDICES, TEXTURE_FEATURES
+from backend.db.models import Plant, ProcessedData, VegetationIndexTimeline, TextureTimeline, MorphologyTimeline, VEGETATION_INDICES, TEXTURE_FEATURES
+from backend.services.db_service import PlantService
 
 router = APIRouter()
 
@@ -193,90 +194,65 @@ def get_plant_database_data(species: str, plant_id: str, date: str):
                 'q75': texture.q75
             })
         
-        return {
+        # Get morphology data from timeline on specific date
+        morphology_data = db.query(MorphologyTimeline).filter(
+            MorphologyTimeline.plant_id == f"{species}_{plant_id}",
+            MorphologyTimeline.date_captured == date_obj
+        ).first()
+        
+        print(f"Morphology data found: {morphology_data is not None}")
+        if morphology_data:
+            print(f"Morphology data for {species}_{plant_id} on {date}: {morphology_data}")
+        
+        # Get morphology features table data
+        morphologyTable = []
+        if morphology_data:
+            # Size-related features
+            morphologyTable.extend([
+                {'feature': 'Area', 'value': morphology_data.size_area, 'unit': 'pixels²'},
+                {'feature': 'Convex Hull Area', 'value': morphology_data.size_convex_hull_area, 'unit': 'pixels²'},
+                {'feature': 'Solidity', 'value': morphology_data.size_solidity, 'unit': 'ratio'},
+                {'feature': 'Perimeter', 'value': morphology_data.size_perimeter, 'unit': 'pixels'},
+                {'feature': 'Width', 'value': morphology_data.size_width, 'unit': 'pixels'},
+                {'feature': 'Height', 'value': morphology_data.size_height, 'unit': 'pixels'},
+                {'feature': 'Longest Path', 'value': morphology_data.size_longest_path, 'unit': 'pixels'},
+                {'feature': 'Number of Leaves', 'value': morphology_data.size_num_leaves, 'unit': 'count'},
+                {'feature': 'Number of Branches', 'value': morphology_data.size_num_branches, 'unit': 'count'},
+                {'feature': 'Ellipse Major Axis', 'value': morphology_data.size_ellipse_major_axis, 'unit': 'pixels'},
+                {'feature': 'Ellipse Minor Axis', 'value': morphology_data.size_ellipse_minor_axis, 'unit': 'pixels'},
+                {'feature': 'Ellipse Angle', 'value': morphology_data.size_ellipse_angle, 'unit': 'degrees'},
+                {'feature': 'Ellipse Eccentricity', 'value': morphology_data.size_ellipse_eccentricity, 'unit': 'ratio'},
+                {'feature': 'Center of Mass X', 'value': morphology_data.size_center_of_mass.get('x', 0), 'unit': 'pixels'},
+                {'feature': 'Center of Mass Y', 'value': morphology_data.size_center_of_mass.get('y', 0), 'unit': 'pixels'},
+                {'feature': 'Ellipse Center X', 'value': morphology_data.size_ellipse_center.get('x', 0), 'unit': 'pixels'},
+                {'feature': 'Ellipse Center Y', 'value': morphology_data.size_ellipse_center.get('y', 0), 'unit': 'pixels'},
+                {'feature': 'Number of Branch Points', 'value': len(morphology_data.morph_branch_pts), 'unit': 'count'},
+                {'feature': 'Number of Tips', 'value': len(morphology_data.morph_tips), 'unit': 'count'},
+                {'feature': 'Number of Segments', 'value': len(morphology_data.morph_segment_path_length), 'unit': 'count'},
+                {'feature': 'Average Segment Path Length', 'value': sum(morphology_data.morph_segment_path_length) / len(morphology_data.morph_segment_path_length) if morphology_data.morph_segment_path_length else 0, 'unit': 'pixels'},
+                {'feature': 'Average Segment Euclidean Length', 'value': sum(morphology_data.morph_segment_eu_length) / len(morphology_data.morph_segment_eu_length) if morphology_data.morph_segment_eu_length else 0, 'unit': 'pixels'},
+                {'feature': 'Average Segment Curvature', 'value': sum(morphology_data.morph_segment_curvature) / len(morphology_data.morph_segment_curvature) if morphology_data.morph_segment_curvature else 0, 'unit': 'radians'},
+                {'feature': 'Average Segment Angle', 'value': sum(morphology_data.morph_segment_angle) / len(morphology_data.morph_segment_angle) if morphology_data.morph_segment_angle else 0, 'unit': 'degrees'},
+                {'feature': 'Average Segment Tangent Angle', 'value': sum(morphology_data.morph_segment_tangent_angle) / len(morphology_data.morph_segment_tangent_angle) if morphology_data.morph_segment_tangent_angle else 0, 'unit': 'degrees'},
+                {'feature': 'Average Segment Insertion Angle', 'value': sum(morphology_data.morph_segment_insertion_angle) / len(morphology_data.morph_segment_insertion_angle) if morphology_data.morph_segment_insertion_angle else 0, 'unit': 'degrees'}
+            ])
+        
+        result = {
             "mainImages": mainImages,
             "textureImages": textureImages,
             "vegetationIndicesImages": vegImages,
             "vegetationIndicesTable": vegTable,
-            "textureFeaturesTable": textureTable
+            "textureFeaturesTable": textureTable,
+            "morphologyFeaturesTable": morphologyTable
         }
+        
+        print(f"Returning morphology table with {len(morphologyTable)} items")
+        return result
         
     except Exception as e:
         print(f"Error getting plant tab data: {e}")
         raise HTTPException(status_code=500, detail=f"Error retrieving tab data: {str(e)}")
 
-@router.get("/plant-timeline/{species}/{plant_id}")
-def get_plant_timeline(species: str, plant_id: str):
-    """
-    Get timeline data for a specific plant including vegetation indices and texture features.
-    """
-    try:
-        # Get database session
-        db = next(get_db())
-        
-        # Get plant data
-        plant = db.query(Plant).filter(Plant.id == f"{species}_{plant_id}").first()
-        if not plant:
-            raise HTTPException(status_code=404, detail=f"Plant {species}_{plant_id} not found")
-        
-        # Get vegetation indices timeline data
-        veg_timeline = db.query(VegetationIndexTimeline).filter(
-            VegetationIndexTimeline.plant_id == f"{species}_{plant_id}"
-        ).order_by(VegetationIndexTimeline.date_captured).all()
-        
-        # Get texture timeline data
-        texture_timeline = db.query(TextureTimeline).filter(
-            TextureTimeline.plant_id == f"{species}_{plant_id}"
-        ).order_by(TextureTimeline.date_captured).all()
-        
-        # Get available features
-        available_veg_indices = list(set([v.index_type for v in veg_timeline]))
-        available_texture_features = list(set([f"{t.band_name}_{t.texture_type}" for t in texture_timeline]))
-        
-        # Get available dates
-        available_dates = list(set([v.date_captured for v in veg_timeline] + [t.date_captured for t in texture_timeline]))
-        available_dates.sort()
-         
-        return {
-            "plant_id": f"{species}_{plant_id}",
-            "species": species,
-            "available_dates": [str(date) for date in available_dates],
-            "available_vegetation_indices": available_veg_indices,
-            "available_texture_features": available_texture_features,
-            "vegetation_timeline": [
-                {
-                    "date": str(v.date_captured),
-                    "index_type": v.index_type,
-                    "mean": v.mean,
-                    "median": v.median,
-                    "std": v.std,
-                    "q25": v.q25,
-                    "q75": v.q75,
-                    "min": v.min,
-                    "max": v.max,
-                    "image_key": v.index_image_key
-                } for v in veg_timeline
-            ],
-            "texture_timeline": [
-                {
-                    "date": str(t.date_captured),
-                    "band_name": t.band_name,
-                    "texture_type": t.texture_type,
-                    "mean": t.mean,
-                    "median": t.median,
-                    "std": t.std,
-                    "q25": t.q25,
-                    "q75": t.q75,
-                    "min": t.min,
-                    "max": t.max,
-                    "image_key": t.texture_image_key
-                } for t in texture_timeline
-            ]
-        }
-        
-    except Exception as e:
-        print(f"Error getting plant timeline: {e}")
-        raise HTTPException(status_code=500, detail=f"Error retrieving timeline data: {str(e)}")
 
 @router.get("/plant-timeline/{species}/{plant_id}/vegetation/{index_type}")
 def get_vegetation_timeline(species: str, plant_id: str, index_type: str):
@@ -312,6 +288,58 @@ def get_vegetation_timeline(species: str, plant_id: str, index_type: str):
     except Exception as e:
         print(f"Error getting vegetation timeline: {e}")
         raise HTTPException(status_code=500, detail=f"Error retrieving vegetation timeline: {str(e)}")
+
+@router.get("/available-plants")
+def get_available_plants():
+    """
+    Get all available species and their plants with dates.
+    """
+    try:
+        db = next(get_db())
+        
+        # Helper function to extract plant number for sorting
+        def extract_plant_number(plant_id):
+            """Extract numeric part from plant ID for sorting"""
+            import re
+            # Find all numbers in the plant ID
+            numbers = re.findall(r'\d+', plant_id)
+            if numbers:
+                # Return the first number found, converted to int for proper numerical sorting
+                return int(numbers[0])
+            # If no numbers found, return 0 to put at the beginning
+            return 0
+        
+        # Get all plants grouped by species
+        all_plants = PlantService.get_all_plants(db)
+        
+        # Group plants by species
+        species_data = {}
+        for plant in all_plants:
+            if plant.species not in species_data:
+                species_data[plant.species] = []
+            
+            # Extract plant ID from the full ID (remove species prefix)
+            plant_id_short = plant.id.replace(f"{plant.species}_", "")
+            
+            species_data[plant.species].append({
+                "id": plant_id_short,
+                "full_id": plant.id,
+                "name": plant.name,
+                "dates_captured": [str(date) for date in plant.dates_captured] if plant.dates_captured else []
+            })
+        
+        # Sort plants numerically within each species
+        for species in species_data:
+            species_data[species].sort(key=lambda plant: extract_plant_number(plant["id"]))
+        
+        return {
+            "species": list(species_data.keys()),
+            "plants_by_species": species_data
+        }
+        
+    except Exception as e:
+        print(f"Error getting available plants: {e}")
+        raise HTTPException(status_code=500, detail=f"Error retrieving available plants: {str(e)}")
 
 @router.get("/plant-timeline/{species}/{plant_id}/texture/{band_name}/{texture_type}")
 def get_texture_timeline(species: str, plant_id: str, band_name: str, texture_type: str):
