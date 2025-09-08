@@ -21,6 +21,7 @@ from src.morphology import detect_and_return_morphology
 from src.feature_texture import analyze_texture_features, compute_texture_features
 
 from torchvision import transforms
+import torch.nn.functional as F
 from transformers import AutoModelForImageSegmentation
 from huggingface_hub import login
 
@@ -99,12 +100,14 @@ def save_morph_csv(morph_results, bucket, key):
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 try:
     RMBG = (AutoModelForImageSegmentation
-            .from_pretrained("briaai/RMBG-1.4", trust_remote_code=True)
+            .from_pretrained("briaai/RMBG-2.0", trust_remote_code=True)
             .eval()
             .to(DEVICE))
+    torch.set_float32_matmul_precision('high')
 except Exception as e:
     RMBG = None
-    print(f"[WARN] Could not load RMBG-1.4 model: {e}")
+    print(f"[WARN] Could not load RMBG-2.0 model: {e}")
+    print(f"[WARN] Error details: {str(e)}")
 
 TRANSFORM_IMAGE = transforms.Compose([
     transforms.Resize((1024, 1024)),
@@ -166,6 +169,7 @@ def process_plant_image(bucket, key):
 
     Returns a dict with veg, texture, morphology, and mask path.
     """
+    print(f" >>>>>>>>>>>>>>>>>>>>>>>>>>>>> Processing plant image: {key}")
     parts = key.split("/")
     date = parts[1]
     plant_id = parts[2]
@@ -173,7 +177,8 @@ def process_plant_image(bucket, key):
     date_key = date.replace('-', '_')
     flat_key = f"{date_key}_{plant_id}_{frame_str}"
 
-    prefix = f"results/{date}/{plant_id}"
+    # prefix = f"results/{date}/{plant_id}"
+    prefix = f"results/Sorghum_results/timeline_images/{plant_id}/{date}" #This is the prefix for the timeline images SCRIPT
 
     # 1) Load
     image = load_single_frame_from_s3(bucket, key)
@@ -218,23 +223,34 @@ def process_plant_image(bucket, key):
             print("[ERROR] RMBG model not available; cannot segment.")
             return None
 
+        # Convert masked image to PIL (this is the input_images from your code)
         pil = Image.fromarray(cv2.cvtColor(masked, cv2.COLOR_BGR2RGB))
-        inp = TRANSFORM_IMAGE(pil).unsqueeze(0).to(DEVICE)
+        input_images = TRANSFORM_IMAGE(pil).unsqueeze(0).to(DEVICE)
+        print(f"DEBUG: input_images shape: {input_images.shape}")
+        
+        # Prediction using your exact RMBG-2.0 code
         with torch.no_grad():
-            preds = RMBG(inp)[-1].sigmoid().cpu()[0].squeeze(0).numpy()
+            preds = RMBG(input_images)[-1].sigmoid().cpu()
+        
+        # Convert to numpy for further processing (same as your code)
+        pred = preds[0].squeeze().numpy()
+        print(f"DEBUG: pred shape: {pred.shape}")
 
-        mask_pred = (preds > 0.5).astype(np.uint8) * 255
+        mask_pred = (pred > 0.5).astype(np.uint8) * 255
         mask_full = cv2.resize(mask_pred, (W, H), interpolation=cv2.INTER_NEAREST)
 
         # Largest connected component
         n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(mask_full, 8)
+        print(f"DEBUG: n_lbl: {n_lbl}")
+        print(f"DEBUG: stats: {stats}")
+
         if n_lbl > 1:
             largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
             mask_full = (labels == largest).astype(np.uint8) * 255
 
         pdata['mask'] = mask_full
 
-        # Save images
+        # Save images (commented out for timeline images script except for original)
         try:
             save_image_to_s3(bucket, f"{prefix}/original.png", comp)
         except Exception:
@@ -244,14 +260,14 @@ def process_plant_image(bucket, key):
         except Exception:
             pass
 
-        bright = cv2.convertScaleAbs(comp, alpha=1.2, beta=15)
-        overlay = bright.copy()
-        overlay[mask_full == 255] = (0, 255, 0)
-        overlay = cv2.addWeighted(bright, 1.0, overlay, 0.5, 0)
-        save_image_to_s3(bucket, f"{prefix}/overlay.png", overlay)
+        # bright = cv2.convertScaleAbs(comp, alpha=1.2, beta=15)
+        # overlay = bright.copy()
+        # overlay[mask_full == 255] = (0, 255, 0)
+        # overlay = cv2.addWeighted(bright, 1.0, overlay, 0.5, 0)
+        # save_image_to_s3(bucket, f"{prefix}/overlay.png", overlay)
 
-        segmented = cv2.bitwise_and(comp, comp, mask=mask_full)
-        save_image_to_s3(bucket, f"{prefix}/segmented.png", segmented)
+        # segmented = cv2.bitwise_and(comp, comp, mask=mask_full)
+        # save_image_to_s3(bucket, f"{prefix}/segmented.png", segmented)
 
         # optional: texture visualization per-plant (uses pdata)
         print("▶ Analyzing texture features")
@@ -261,64 +277,65 @@ def process_plant_image(bucket, key):
                 key=plant_id,
                 s3_bucket=bucket,
                 s3_prefix=prefix
-            )
+            ) #Generates texture images
             print("Texture features analyzed")
         except Exception as e:
             print(f"[WARN] analyze_texture_features failed: {e}")
 
-    # 4) Vegetation indices (over flats) + JSON
-    flats = compute_veg_indices(flats, bucket, prefix)
-    veg_features = compute_veg_index_features(flats)
-    save_json_to_s3(veg_features, bucket, f"{prefix}/vegetation_indices/vegetation_features.json")
+    # 4) Vegetation indices (over flats) + JSON (commented out for timeline images script)
+    print("▶ Computing vegetation Images")
+    flats = compute_veg_indices(flats, bucket, prefix) #Generates vegetation images
+    # veg_features = compute_veg_index_features(flats)
+    # save_json_to_s3(veg_features, bucket, f"{prefix}/vegetation_indices/vegetation_features.json")
 
-    # 5) Aggregate texture features (over flats) + JSON
-    texture_features = compute_texture_features(flats)
-    save_json_to_s3(texture_features, bucket, f"{prefix}/texture/texture_features.json")
+    # 5) Aggregate texture features (over flats) + JSON (commented out for timeline images script)
+    # texture_features = compute_texture_features(flats)
+    # save_json_to_s3(texture_features, bucket, f"{prefix}/texture/texture_features.json")
 
-    # 6) Morphology (new) — build refined_plants and run
-    print("▶ Extracting morphology features")
-    # We’ll use the single plant_id as the key in refined_plants
-    # Pull composite/mask from the (only) flats entry:
-    # NOTE: if you ever expand to multiple entries, extend this.
-    any_pdata = next(iter(flats.values()))
-    if "composite" in any_pdata and "mask" in any_pdata:
-        refined_plants = {
-            plant_id: {
-                "composite": any_pdata["composite"],
-                "mask": any_pdata["mask"],
-            }
-        }
-    else:
-        print("[WARN] Missing composite/mask; skipping morphology.")
-        refined_plants = {}
+    # 6) Morphology (new) — build refined_plants and run (commented out for timeline images script)
+    # print("▶ Extracting morphology features")
+    # # We’ll use the single plant_id as the key in refined_plants
+    # # Pull composite/mask from the (only) flats entry:
+    # # NOTE: if you ever expand to multiple entries, extend this.
+    # any_pdata = next(iter(flats.values()))
+    # if "composite" in any_pdata and "mask" in any_pdata:
+    #     refined_plants = {
+    #         plant_id: {
+    #             "composite": any_pdata["composite"],
+    #             "mask": any_pdata["mask"],
+    #         }
+    #     }
+    # else:
+    #     print("[WARN] Missing composite/mask; skipping morphology.")
+    #     refined_plants = {}
 
-    morph_results = {}
-    if refined_plants:
-        morph_results = create_morphology_outputs(refined_plants)
+    # morph_results = {}
+    # if refined_plants:
+    #     morph_results = create_morphology_outputs(refined_plants)
 
-        # Save traits + images to S3
-        for pid, mr in morph_results.items():
-            # traits JSON
-            save_json_to_s3(
-                {
-                    "size_traits": mr.get("size_traits", {}),
-                    "morphology_traits": mr.get("morphology_traits", {})
-                },
-                bucket, f"{prefix}/morphology/{pid}_traits.json"
-            )
-            # images
-            _ = save_morph_images_to_s3(mr.get("images", {}), bucket, prefix)
+    #     # Save traits + images to S3
+    #     for pid, mr in morph_results.items():
+    #         # traits JSON
+    #         save_json_to_s3(
+    #             {
+    #                 "size_traits": mr.get("size_traits", {}),
+    #                 "morphology_traits": mr.get("morphology_traits", {})
+    #             },
+    #             bucket, f"{prefix}/morphology/{pid}_traits.json"
+    #         )
+    #         # images
+    #         _ = save_morph_images_to_s3(mr.get("images", {}), bucket, prefix)
 
-        # CSV across all (here: single plant)
-        try:
-            save_morph_csv(morph_results, bucket, f"{prefix}/morphology/morphology.csv")
-        except Exception as e:
-            print(f"[WARN] Could not save morphology.csv: {e}")
+    #     # CSV across all (here: single plant)
+    #     try:
+    #         save_morph_csv(morph_results, bucket, f"{prefix}/morphology/morphology.csv")
+    #     except Exception as e:
+    #         print(f"[WARN] Could not save morphology.csv: {e}")
 
     print("→ Done.")
     return {
-        "vegetation_indices": veg_features,
-        "texture_features": texture_features,
-        "morphology": morph_results,
-        "mask_path": f"{prefix}/mask.png"
+        # "vegetation_indices": veg_features,
+        # "texture_features": texture_features,
+        # "morphology": morph_results,
+        "mask_path": f"{prefix}/mask.png",
     }

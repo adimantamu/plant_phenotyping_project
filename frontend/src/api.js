@@ -41,6 +41,12 @@ export async function getAvailablePlants() {
   return res.data;
 }
 
+export async function getPlantDates(species, plantId) {
+  const url = `${API_BASE}/plant-dates/${species}/${plantId}`;
+  const res = await axios.get(url);
+  return res.data;
+}
+
 /**
  * Upload files to the backend (raw or result).
  * @param {FileList|Array<File>} files - The files to upload.

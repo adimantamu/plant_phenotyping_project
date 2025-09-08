@@ -8,17 +8,7 @@
         </div>
         <div class="header-buttons">
           <button 
-            v-if="vegetationData || textureData" 
-            @click="refreshData" 
-            :disabled="isLoadingTimeline"
-            class="refresh-btn"
-            title="Refresh timeline data"
-          >
-            <span v-if="isLoadingTimeline" class="loading-spinner small"></span>
-            <span v-else>↻</span>
-          </button>
-          <button 
-            v-if="(vegetationData || textureData) && hasImages" 
+            v-if="hasImages" 
             @click="toggleImages" 
             class="images-btn"
             :class="{ 'active': showImages }"
@@ -31,17 +21,6 @@
     </div>
 
     <div class="timeline-content">
-      <!-- Images Display (above chart when toggled) -->
-      <div v-if="showImages && selectedImages.length > 0" class="images-section-above">
-        <h3>Timeline Images</h3>
-        <div class="images-grid-small">
-          <div v-for="image in selectedImages" :key="image.date" class="image-item-small">
-            <h4>{{ formatDate(image.date) }}</h4>
-            <img :src="image.url" :alt="`Image for ${image.date}`" @error="handleImageError" />
-          </div>
-        </div>
-      </div>
-      
       <!-- Chart and Configuration Container -->
       <div class="chart-and-config">
         <!-- Chart Container -->
@@ -50,15 +29,14 @@
             <div class="loading-spinner"></div>
             <p>Loading timeline data...</p>
           </div>
-          <div v-else-if="!vegetationData || !textureData" class="no-data-overlay">
-            <p>No timeline data available</p>
-            <button @click="refreshData" class="retry-btn">Retry</button>
+          <div v-else-if="!hasDataLoaded" class="no-data-overlay">
+            <p>Select a feature type and specific feature to load data</p>
           </div>
           <canvas v-else ref="timelineChart" width="800" height="400"></canvas>
         </div>
         
         <!-- Configuration Panel -->
-        <div class="config-panel" :class="{ 'disabled': isLoadingTimeline || (!vegetationData && !textureData) }">
+        <div class="config-panel" :class="{ 'disabled': isLoadingTimeline }">
           <h3>Display Configuration</h3>
           
           <!-- Feature Selection -->
@@ -72,38 +50,86 @@
             </select>
           </div>
           
-          <div class="config-group">
-            <label>Specific Feature:</label>
-            <select v-model="selectedFeature" :disabled="!selectedFeatureType" @change="onFeatureChange">
-              <option value="">Select Feature</option>
-              <option v-for="feature in availableFeatures" :key="feature" :value="feature">
-                {{ feature }}
+          <!-- Vegetation Index Selection -->
+          <div v-if="selectedFeatureType === 'vegetation'" class="config-group">
+            <label>Vegetation Index:</label>
+            <select v-model="selectedFeature" @change="onFeatureChange">
+              <option value="">Select Vegetation Index</option>
+              <option v-for="index in availableVegetationIndices" :key="index.value" :value="index.value">
+                {{ index.label }}
+              </option>
+            </select>
+            <div v-if="selectedFeature" class="feature-description">
+              <small>
+                <span v-if="selectedFeature === 'NDVI'">Normalized Difference Vegetation Index - Measures vegetation health and density</span>
+                <span v-else-if="selectedFeature === 'EVI2'">Enhanced Vegetation Index 2 - Improved vegetation index with reduced atmospheric effects</span>
+                <span v-else-if="selectedFeature === 'GNDVI'">Green Normalized Difference Vegetation Index - Uses green band for vegetation assessment</span>
+                <span v-else-if="selectedFeature === 'NDRE'">Normalized Difference Red Edge - Sensitive to chlorophyll content</span>
+                <span v-else-if="selectedFeature === 'OSAVI'">Optimized Soil Adjusted Vegetation Index - Accounts for soil background</span>
+                <span v-else-if="selectedFeature === 'MSAVI'">Modified Soil Adjusted Vegetation Index - Improved soil adjustment</span>
+                <span v-else-if="selectedFeature === 'GEMI'">Global Environmental Monitoring Index - Less sensitive to atmospheric effects</span>
+                <span v-else-if="selectedFeature === 'ARVI'">Atmospherically Resistant Vegetation Index - Reduces atmospheric effects</span>
+                <span v-else-if="selectedFeature === 'SAVI'">Soil Adjusted Vegetation Index - Accounts for soil brightness</span>
+                <span v-else-if="selectedFeature === 'TVI'">Transformed Vegetation Index - Square root transformation of NDVI</span>
+                <span v-else>Vegetation index for plant health and growth monitoring</span>
+              </small>
+            </div>
+          </div>
+          
+          <!-- Texture Band Selection -->
+          <div v-if="selectedFeatureType === 'texture'" class="config-group">
+            <label>Texture Band:</label>
+            <select v-model="selectedTextureBand" @change="onTextureBandChange">
+              <option value="">Select Band</option>
+              <option v-for="band in availableTextureBands" :key="band.value" :value="band.value">
+                {{ band.label }}
               </option>
             </select>
           </div>
           
-          <!-- Texture Band and Type Selection (for texture features) -->
-          <div v-if="selectedFeatureType === 'texture'" class="config-group">
-            <label>Texture Band:</label>
-            <select v-model="selectedTextureBand" @change="updateTextureFeatures">
-              <option value="">Select Band</option>
-              <option value="color">Color</option>
-              <option value="green">Green</option>
-              <option value="nir">NIR</option>
-              <option value="pca">PCA</option>
-              <option value="red_edge">Red Edge</option>
-              <option value="red">Red</option>
-            </select>
-          </div>
-          
+          <!-- Texture Type Selection -->
           <div v-if="selectedFeatureType === 'texture' && selectedTextureBand" class="config-group">
             <label>Texture Type:</label>
             <select v-model="selectedTextureType" @change="onFeatureChange">
               <option value="">Select Type</option>
-              <option v-for="type in availableTextureTypes" :key="type" :value="type">
-                {{ type }}
+              <option v-for="type in availableTextureTypes" :key="type.value" :value="type.value">
+                {{ type.label }}
               </option>
             </select>
+            <div v-if="selectedTextureType" class="texture-description">
+              <small>
+                <span v-if="selectedTextureType === 'lbp'">Local Binary Pattern - Texture descriptor for pattern analysis</span>
+                <span v-else-if="selectedTextureType === 'hog'">Histogram of Oriented Gradients - Edge and orientation descriptor</span>
+                <span v-else-if="selectedTextureType === 'lac1'">Lacunarity (Base Window) - Texture heterogeneity at base scale</span>
+                <span v-else-if="selectedTextureType === 'lac2'">Lacunarity (Multi-scale) - Average heterogeneity across scales</span>
+                <span v-else-if="selectedTextureType === 'lac3'">DBC Lacunarity - Deep learning-based lacunarity</span>
+                <span v-else-if="selectedTextureType === 'ehd_map'">Edge Histogram Descriptor - Distribution of edge directions</span>
+              </small>
+            </div>
+          </div>
+          
+          <!-- Morphology Feature Selection -->
+          <div v-if="selectedFeatureType === 'morphology'" class="config-group">
+            <label>Morphology Feature:</label>
+            <select v-model="selectedFeature" @change="onFeatureChange">
+              <option value="">Select Morphology Feature</option>
+              <option v-for="feature in availableMorphologyFeatures" :key="feature.value" :value="feature.value">
+                {{ feature.label }}
+              </option>
+            </select>
+            <div v-if="selectedFeature" class="feature-description">
+              <small>
+                <span v-if="selectedFeature === 'size_area'">Plant area in pixels - Overall size measurement</span>
+                <span v-else-if="selectedFeature === 'size_perimeter'">Plant perimeter - Boundary length measurement</span>
+                <span v-else-if="selectedFeature === 'size_width'">Plant width - Horizontal extent measurement</span>
+                <span v-else-if="selectedFeature === 'size_height'">Plant height - Vertical extent measurement</span>
+                <span v-else-if="selectedFeature === 'size_num_leaves'">Number of leaves - Leaf count</span>
+                <span v-else-if="selectedFeature === 'size_num_branches'">Number of branches - Branch count</span>
+                <span v-else-if="selectedFeature === 'size_solidity'">Solidity - Ratio of plant area to convex hull area</span>
+                <span v-else-if="selectedFeature === 'size_ellipse_eccentricity'">Ellipse eccentricity - Shape elongation measure</span>
+                <span v-else>Morphological feature for plant structure analysis</span>
+              </small>
+            </div>
           </div>
           
           <!-- Date Range Selection -->
@@ -165,17 +191,38 @@
             </div>
           </div>
           
-          <!-- Display Options -->
+          <!-- Image Display Options -->
           <div class="config-group">
-            <label>Display Options:</label>
+            <label>Image Display:</label>
             <div class="checkbox-group-two-columns">
               <div class="checkbox-column">
                 <label>
-                  <input type="checkbox" v-model="showThumbnails" @change="updateChart" />
-                  Show Thumbnails
+                  <input type="checkbox" v-model="showImages" @change="updateChart" />
+                  Show Images on Chart
                 </label>
               </div>
             </div>
+          </div>
+          
+          <div v-if="showImages" class="config-group">
+            <label>Number of Images:</label>
+            <select v-model="numImages" @change="updateChart">
+              <option value="3">3 Images</option>
+              <option value="5">5 Images</option>
+              <option value="7">7 Images</option>
+              <option value="10">10 Images</option>
+              <option value="15">15 Images</option>
+            </select>
+          </div>
+          
+          <div v-if="showImages" class="config-group">
+            <label>Image Size:</label>
+            <select v-model="imageSize" @change="updateChart">
+              <option value="small">Small (30px)</option>
+              <option value="medium">Medium (50px)</option>
+              <option value="large">Large (70px)</option>
+              <option value="xlarge">Extra Large (100px)</option>
+            </select>
           </div>
           
           <!-- Statistics Summary -->
@@ -202,7 +249,7 @@
 
 <script>
 import Chart from 'chart.js/auto';
-import { getVegetationTimeline, getTextureTimeline } from '@/api.js';
+import { getVegetationTimeline, getTextureTimeline, getPlantDates } from '@/api.js';
 
 export default {
   name: 'PlantTimeline',
@@ -227,6 +274,7 @@ export default {
       loading: false,
       vegetationData: null,
       textureData: null,
+      plantDates: [],
       isLoadingTimeline: false,
       selectedFeatureType: 'vegetation',
       selectedFeature: 'NDVI',
@@ -241,37 +289,104 @@ export default {
       showMax: false,
       showImages: false,
       numImages: 5,
+      imageSize: 'medium',
       startDate: '',
       endDate: '',
-      vegIndexList: [
-        'ARI','ARI2','AVI','CCCI','CIgreen','CIRE','CVI','DSWI4','DVI',
-        'EVI2','ExR','GEMI','GNDVI','GOSAVI','GRNDVI','GRVI','GSAVI',
-        'IPVI','LCI','MCARI','MCARI1','MCARI2','MGRVI','MSAVI','MSR',
-        'MTVI1','MTVI2','NDRE','NDVI','NDWI','NGRDI','NLI','OSAVI',
-        'PVI','RDVI','RI','RRI1','SIPI2','SR','TCARI','TCARIOSAVI',
-        'TNDVI','TSAVI','WDVI'
-      ],
       availableTextureTypes: [],
-      currentData: [],
-      showThumbnails: false,
-      thumbnailImages: []
+      currentData: []
     };
   },
   
   computed: {
-
-    availableFeatures() {
-      if(this.selectedFeatureType === 'vegetation') {
-        return this.vegIndexList;
-      } 
-      // else if(this.selectedFeatureType === 'texture') {
-      //   return this.textureFeatureList;
-      // } else if(this.selectedFeatureType === 'morphology') {
-      //   return this.morphologyFeatureList;
-      // }
-       else {
-        return [];
+    // Helper computed property to get the actual plantId value
+    actualPlantId() {
+      if (typeof this.plantId === 'string') {
+        return this.plantId;
+      } else if (this.plantId && typeof this.plantId === 'object' && this.plantId.value) {
+        return this.plantId.value;
       }
+      return this.plantId;
+    },
+
+    availableVegetationIndices() {
+      return [
+        { value: 'NDVI', label: 'NDVI (Normalized Difference Vegetation Index)' },
+        { value: 'EVI2', label: 'EVI2 (Enhanced Vegetation Index 2)' },
+        { value: 'GNDVI', label: 'GNDVI (Green Normalized Difference Vegetation Index)' },
+        { value: 'NDRE', label: 'NDRE (Normalized Difference Red Edge)' },
+        { value: 'OSAVI', label: 'OSAVI (Optimized Soil Adjusted Vegetation Index)' },
+        { value: 'MSAVI', label: 'MSAVI (Modified Soil Adjusted Vegetation Index)' },
+        { value: 'GEMI', label: 'GEMI (Global Environmental Monitoring Index)' },
+        { value: 'ARVI', label: 'ARVI (Atmospherically Resistant Vegetation Index)' },
+        { value: 'SAVI', label: 'SAVI (Soil Adjusted Vegetation Index)' },
+        { value: 'TVI', label: 'TVI (Transformed Vegetation Index)' },
+        { value: 'ARI', label: 'ARI (Anthocyanin Reflectance Index)' },
+        { value: 'ARI2', label: 'ARI2 (Anthocyanin Reflectance Index 2)' },
+        { value: 'AVI', label: 'AVI (Advanced Vegetation Index)' },
+        { value: 'CCCI', label: 'CCCI (Canopy Chlorophyll Content Index)' },
+        { value: 'CIgreen', label: 'CIgreen (Chlorophyll Index Green)' },
+        { value: 'CIRE', label: 'CIRE (Chlorophyll Index Red Edge)' },
+        { value: 'CVI', label: 'CVI (Chlorophyll Vegetation Index)' },
+        { value: 'DSWI4', label: 'DSWI4 (Drought Stress Water Index 4)' },
+        { value: 'DVI', label: 'DVI (Difference Vegetation Index)' },
+        { value: 'ExR', label: 'ExR (Excess Red)' },
+        { value: 'GRNDVI', label: 'GRNDVI (Green Red Normalized Difference Vegetation Index)' },
+        { value: 'GRVI', label: 'GRVI (Green Red Vegetation Index)' },
+        { value: 'GOSAVI', label: 'GOSAVI (Green Optimized Soil Adjusted Vegetation Index)' },
+        { value: 'GSAVI', label: 'GSAVI (Green Soil Adjusted Vegetation Index)' },
+        { value: 'IPVI', label: 'IPVI (Infrared Percentage Vegetation Index)' },
+        { value: 'LCI', label: 'LCI (Leaf Chlorophyll Index)' },
+        { value: 'MCARI', label: 'MCARI (Modified Chlorophyll Absorption in Reflectance Index)' },
+        { value: 'MCARI1', label: 'MCARI1 (Modified Chlorophyll Absorption in Reflectance Index 1)' },
+        { value: 'MCARI2', label: 'MCARI2 (Modified Chlorophyll Absorption in Reflectance Index 2)' },
+        { value: 'MGRVI', label: 'MGRVI (Modified Green Red Vegetation Index)' },
+        { value: 'MSR', label: 'MSR (Modified Simple Ratio)' },
+        { value: 'MTVI1', label: 'MTVI1 (Modified Triangular Vegetation Index 1)' },
+        { value: 'MTVI2', label: 'MTVI2 (Modified Triangular Vegetation Index 2)' },
+        { value: 'NDWI', label: 'NDWI (Normalized Difference Water Index)' },
+        { value: 'NGRDI', label: 'NGRDI (Normalized Green Red Difference Index)' },
+        { value: 'NLI', label: 'NLI (Nonlinear Vegetation Index)' },
+        { value: 'PVI', label: 'PVI (Perpendicular Vegetation Index)' },
+        { value: 'RDVI', label: 'RDVI (Renormalized Difference Vegetation Index)' },
+        { value: 'RI', label: 'RI (Redness Index)' },
+        { value: 'RRI1', label: 'RRI1 (Red Edge Ratio Index 1)' },
+        { value: 'SIPI2', label: 'SIPI2 (Structure Insensitive Pigment Index 2)' },
+        { value: 'SR', label: 'SR (Simple Ratio)' },
+        { value: 'TCARI', label: 'TCARI (Transformed Chlorophyll Absorption in Reflectance Index)' },
+        { value: 'TCARIOSAVI', label: 'TCARIOSAVI (TCARI/OSAVI)' },
+        { value: 'TNDVI', label: 'TNDVI (Transformed Normalized Difference Vegetation Index)' },
+        { value: 'TSAVI', label: 'TSAVI (Transformed Soil Adjusted Vegetation Index)' },
+        { value: 'WDVI', label: 'WDVI (Weighted Difference Vegetation Index)' }
+      ];
+    },
+
+    availableTextureBands() {
+      return [
+        { value: 'color', label: 'Color (RGB Composite)' },
+        { value: 'green', label: 'Green Band' },
+        { value: 'nir', label: 'NIR (Near-Infrared)' },
+        { value: 'pca', label: 'PCA (Principal Component Analysis)' },
+        { value: 'red_edge', label: 'Red Edge' },
+        { value: 'red', label: 'Red Band' }
+      ];
+    },
+
+    availableMorphologyFeatures() {
+      return [
+        { value: 'size_area', label: 'Plant Area' },
+        { value: 'size_perimeter', label: 'Plant Perimeter' },
+        { value: 'size_width', label: 'Plant Width' },
+        { value: 'size_height', label: 'Plant Height' },
+        { value: 'size_num_leaves', label: 'Number of Leaves' },
+        { value: 'size_num_branches', label: 'Number of Branches' },
+        { value: 'size_solidity', label: 'Solidity' },
+        { value: 'size_convex_hull_area', label: 'Convex Hull Area' },
+        { value: 'size_longest_path', label: 'Longest Path' },
+        { value: 'size_ellipse_major_axis', label: 'Ellipse Major Axis' },
+        { value: 'size_ellipse_minor_axis', label: 'Ellipse Minor Axis' },
+        { value: 'size_ellipse_angle', label: 'Ellipse Angle' },
+        { value: 'size_ellipse_eccentricity', label: 'Ellipse Eccentricity' }
+      ];
     },
 
     
@@ -314,13 +429,19 @@ export default {
     },
 
     availableDates() {
+      // Get dates from the actual timeline data
       const vegDates = this.vegetationData?.map(v => v.date) || [];
       const textureDates = this.textureData?.map(t => t.date) || [];
-      return [...new Set([...vegDates, ...textureDates])].sort();
+      const allDates = [...new Set([...vegDates, ...textureDates])].sort();
+      return allDates.length > 0 ? allDates : this.plantDates;
     },
 
     hasImages() {
       return this.currentData.some(d => d.image_key);
+    },
+
+    hasDataLoaded() {
+      return this.vegetationData || this.textureData;
     }
   },
   
@@ -330,23 +451,13 @@ export default {
         console.log('PlantTimeline: vegetationData changed:', newData);
         if (newData) {
           this.initializeDates();
-          this.updateAvailableFeatures();
           
-          // Initialize chart if it doesn't exist yet
-          if (!this.chart) {
+          // Update chart if it exists
             this.$nextTick(() => {
-              this.initializeChart();
-            });
-          }
-          
-          // Auto-select first available feature if none selected
-          if (!this.selectedFeatureType && this.availableFeatures.length > 0) {
-            this.selectedFeatureType = 'vegetation';
-            this.selectedFeature = 'NDVI';
-            this.updateChart();
-          } else if (this.chart) {
-            this.updateChart();
-          }
+            if (this.chart) {
+              this.updateChart();
+            }
+          });
         }
       },
       immediate: true
@@ -357,11 +468,13 @@ export default {
         console.log('PlantTimeline: textureData changed:', newData);
         if (newData) {
           this.initializeDates();
-          this.updateAvailableFeatures();
           
-          if (this.chart) {
+          // Update chart if it exists
+          this.$nextTick(() => {
+            if (this.chart) {
             this.updateChart();
           }
+          });
         }
       },
       immediate: true
@@ -369,16 +482,20 @@ export default {
   },
   
   mounted() {
-    // Load timeline data when component is mounted
-    this.loadTimelineData();
-    this.updateChart();
+    // Load plant dates first
+    this.loadPlantDates();
+    
+    // Initialize chart after DOM is ready
+    this.$nextTick(() => {
+      this.initializeChart();
+    });
   },
   
   // Use activated hook for when component becomes visible (useful for tab switching)
   activated() {
-    // If no data is loaded yet, load it
-    if ((!this.vegetationData && !this.textureData) && !this.isLoadingTimeline) {
-      this.loadTimelineData();
+    // Only load plant dates if not already loaded
+    if (this.plantDates.length === 0 && !this.isLoadingTimeline) {
+      this.loadPlantDates();
     }
   },
   
@@ -389,39 +506,68 @@ export default {
   },
   
   methods: {
+    async loadPlantDates() {
+      try {
+        console.log('Loading plant dates for:', this.species, this.actualPlantId);
+        const response = await getPlantDates(this.species, this.actualPlantId);
+        this.plantDates = response.dates || [];
+        console.log('Plant dates loaded:', this.plantDates);
+        
+        // Initialize date range after loading plant dates
+        this.initializeDates();
+      } catch (error) {
+        console.error('Error loading plant dates:', error);
+        this.plantDates = [];
+      }
+    },
+    
     async loadTimelineData() {
-      if (this.isLoadingTimeline) return;
+      if (this.isLoadingTimeline) {
+        console.log('Already loading timeline data, skipping...');
+        return;
+      }
       
       this.isLoadingTimeline = true;
+      console.log('Starting to load timeline data...');
       
       try {
-        console.log('Loading timeline data for:', this.species, this.plantId.value);
+        console.log('Loading timeline data for:', this.species, this.actualPlantId);
         
         // Load vegetation data for the selected feature
         if (this.selectedFeatureType === 'vegetation' && this.selectedFeature) {
-          const vegResponse = await getVegetationTimeline(this.species, this.plantId.value, this.selectedFeature);
-          this.vegetationData = vegResponse;
+          console.log('Loading vegetation data for feature:', this.selectedFeature);
+          const vegResponse = await getVegetationTimeline(this.species, this.actualPlantId, this.selectedFeature);
+          this.vegetationData = vegResponse.timeline || [];
           console.log('Vegetation data loaded:', vegResponse);
         }
         
         // Load texture data for the selected band and type
         if (this.selectedFeatureType === 'texture' && this.selectedTextureBand && this.selectedTextureType) {
-          const textureResponse = await getTextureTimeline(this.species, this.plantId.value, this.selectedTextureBand, this.selectedTextureType);
-          this.textureData = textureResponse;
-          console.log('Texture data loaded:', textureResponse);
+          console.log('Loading texture data for:', {
+            species: this.species,
+            plantId: this.actualPlantId,
+            band: this.selectedTextureBand,
+            type: this.selectedTextureType
+          });
+          const textureResponse = await getTextureTimeline(this.species, this.actualPlantId, this.selectedTextureBand, this.selectedTextureType);
+          console.log('Raw texture response:', textureResponse);
+          this.textureData = textureResponse.timeline || textureResponse || [];
+          console.log('Processed texture data:', this.textureData);
         }
         
+        console.log('Timeline data loading completed');
         
       } catch (error) {
         console.error('Error loading timeline data:', error);
+        // Clear data on error
+        this.vegetationData = null;
+        this.textureData = null;
       } finally {
         this.isLoadingTimeline = false;
+        console.log('Loading state reset');
       }
     },
     
-    refreshData() {
-      this.loadTimelineData(); // Reload data
-    },
     
     initializeChart() {
       if (!this.$refs.timelineChart) {
@@ -429,20 +575,26 @@ export default {
         return;
       }
       
+      // Destroy existing chart if it exists
+      if (this.chart) {
+        this.chart.destroy();
+        this.chart = null;
+      }
+      
       const ctx = this.$refs.timelineChart.getContext('2d');
       
-      // Register custom plugin for thumbnail rendering
+      // Register custom plugin for clickable image rendering
       Chart.register({
-        id: 'thumbnailPlugin',
+        id: 'imagePlugin',
         beforeDraw: (chart) => {
-          if (!this.showThumbnails || !this.currentData.length) return;
+          if (!this.showImages || !this.currentData.length) return;
           
           const ctx = chart.ctx;
-          const dataWithImages = this.currentData.filter(d => d.image_key);
+          const selectedImages = this.selectedImages;
           
-          dataWithImages.forEach((dataPoint) => {
+          selectedImages.forEach((imageData) => {
             const datasetIndex = 0; // Use first dataset for positioning
-            const dataIndex = this.currentData.findIndex(d => d.date === dataPoint.date);
+            const dataIndex = this.currentData.findIndex(d => d.date === imageData.date);
             
             if (dataIndex === -1) return;
             
@@ -451,29 +603,64 @@ export default {
             
             if (!point) return;
             
+            // Get image size based on selection
+            const sizeMap = {
+              'small': 30,
+              'medium': 50,
+              'large': 70,
+              'xlarge': 100
+            };
+            const imageSize = sizeMap[this.imageSize] || 50;
+            
             // Create image element
             const img = new Image();
             img.onload = () => {
-              const thumbnailSize = 40;
               const x = point.x;
-              const y = point.y - thumbnailSize - 10; // Position above point
+              const y = point.y - imageSize - 15; // Position above point
               
-              // Draw thumbnail background
+              // Draw image background
               ctx.save();
-              ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-              ctx.fillRect(x - thumbnailSize/2, y, thumbnailSize, thumbnailSize);
+              ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+              ctx.fillRect(x - imageSize/2, y, imageSize, imageSize);
               
               // Draw image
-              ctx.drawImage(img, x - thumbnailSize/2, y, thumbnailSize, thumbnailSize);
+              ctx.drawImage(img, x - imageSize/2, y, imageSize, imageSize);
               
               // Draw border
               ctx.strokeStyle = '#4ade80';
               ctx.lineWidth = 2;
-              ctx.strokeRect(x - thumbnailSize/2, y, thumbnailSize, thumbnailSize);
+              ctx.strokeRect(x - imageSize/2, y, imageSize, imageSize);
+              
+              // Draw date label
+              ctx.fillStyle = '#333';
+              ctx.font = '10px Arial';
+              ctx.textAlign = 'center';
+              ctx.fillText(this.formatDate(imageData.date), x, y + imageSize + 12);
               
               ctx.restore();
             };
-            img.src = dataPoint.image_key;
+            img.onerror = () => {
+              // Draw placeholder if image fails to load
+              ctx.save();
+              const x = point.x;
+              const y = point.y - imageSize - 15;
+              
+              ctx.fillStyle = 'rgba(200, 200, 200, 0.8)';
+              ctx.fillRect(x - imageSize/2, y, imageSize, imageSize);
+              
+              ctx.strokeStyle = '#999';
+              ctx.lineWidth = 1;
+              ctx.strokeRect(x - imageSize/2, y, imageSize, imageSize);
+              
+              ctx.fillStyle = '#666';
+              ctx.font = '10px Arial';
+              ctx.textAlign = 'center';
+              ctx.fillText('No Image', x, y + imageSize/2);
+              ctx.fillText(this.formatDate(imageData.date), x, y + imageSize + 12);
+              
+              ctx.restore();
+            };
+            img.src = imageData.url;
           });
         }
       });
@@ -570,17 +757,53 @@ export default {
           }
         }
       });
+      
+      // Add click event handler for images
+      this.$refs.timelineChart.addEventListener('click', (event) => {
+        if (!this.showImages || !this.currentData.length) return;
+        
+        const rect = this.$refs.timelineChart.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+        
+        // Check if click is on an image
+        const selectedImages = this.selectedImages;
+        const sizeMap = {
+          'small': 30,
+          'medium': 50,
+          'large': 70,
+          'xlarge': 100
+        };
+        const imageSize = sizeMap[this.imageSize] || 50;
+        
+        selectedImages.forEach((imageData) => {
+          const dataIndex = this.currentData.findIndex(d => d.date === imageData.date);
+          if (dataIndex === -1) return;
+          
+          const meta = this.chart.getDatasetMeta(0);
+          const point = meta.data[dataIndex];
+          
+          if (!point) return;
+          
+          const imageX = point.x;
+          const imageY = point.y - imageSize - 15;
+          
+          // Check if click is within image bounds
+          if (x >= imageX - imageSize/2 && x <= imageX + imageSize/2 &&
+              y >= imageY && y <= imageY + imageSize) {
+            this.showFullImage(imageData.url, imageData.date);
+          }
+        });
+      });
     },
     
     initializeDates() {
-      const vegDates = this.vegetationData?.map(v => v.date) || [];
-      const textureDates = this.textureData?.map(t => t.date) || [];
-      
-      const allDates = [...new Set([...vegDates, ...textureDates])].sort();
-      
-      if (allDates.length > 0) {
-        this.startDate = allDates[0];
-        this.endDate = allDates[allDates.length - 1];
+      if (this.plantDates.length > 0) {
+        this.startDate = this.plantDates[0];
+        this.endDate = this.plantDates[this.plantDates.length - 1];
+        console.log('Initialized date range:', { startDate: this.startDate, endDate: this.endDate });
+      } else {
+        console.log('No plant dates available for initialization');
       }
     },
     
@@ -588,54 +811,111 @@ export default {
       this.showImages = !this.showImages;
     },
     
-    updateAvailableFeatures() {
-      if (this.selectedFeatureType === 'vegetation') {
-        // For vegetation, we use the predefined list since we load data per index
-        this.availableFeatures = this.vegIndexList;
-      } else if (this.selectedFeatureType === 'texture') {
-        // For texture, we need to determine available bands
-        // This could be enhanced to load available bands from the API
-        this.availableFeatures = ['color', 'green', 'nir', 'pca', 'red_edge', 'red'];
-      } else {
-        this.availableFeatures = [];
+    
+    onTextureBandChange() {
+      console.log('Texture band changed to:', this.selectedTextureBand);
+      this.updateTextureFeatures();
+      // Clear texture data when band changes
+      this.textureData = null;
+      // Clear the chart if it exists
+      if (this.chart) {
+        this.chart.data.labels = [];
+        this.chart.data.datasets = [];
+        this.chart.update();
       }
     },
     
     updateTextureFeatures() {
       if (!this.selectedTextureBand) {
         this.availableTextureTypes = [];
+        this.selectedTextureType = '';
         return;
       }
       
-      // Predefined texture types - this could be enhanced to load from API
-      this.availableTextureTypes = ['orig', 'lbp', 'hog', 'lac1', 'lac2', 'lac3'];
+      // Available texture features based on the analysis pipeline
+      this.availableTextureTypes = [
+        { value: 'lbp', label: 'LBP (Local Binary Pattern)' },
+        { value: 'hog', label: 'HOG (Histogram of Oriented Gradients)' },
+        { value: 'lac1', label: 'Lac1 (Lacunarity - Base Window)' },
+        { value: 'lac2', label: 'Lac2 (Lacunarity - Multi-scale)' },
+        { value: 'lac3', label: 'Lac3 (DBC Lacunarity)' },
+        { value: 'ehd_map', label: 'EHD (Edge Histogram Descriptor)' }
+      ];
       this.selectedTextureType = '';
-      
-      // Load data when texture band changes
-      if (this.selectedFeatureType === 'texture') {
-        this.loadTimelineData();
-      }
     },
     
     onFeatureTypeChange() {
+      console.log('Feature type changed to:', this.selectedFeatureType);
       this.selectedFeature = '';
       this.selectedTextureBand = '';
       this.selectedTextureType = '';
-      this.updateAvailableFeatures();
-      this.loadTimelineData(); // Load new data when feature type changes
+      // Clear existing data when feature type changes
+      this.vegetationData = null;
+      this.textureData = null;
+      // Clear the chart if it exists
+      if (this.chart) {
+        this.chart.data.labels = [];
+        this.chart.data.datasets = [];
+        this.chart.update();
+      }
     },
     
-    onFeatureChange() {
-      this.loadTimelineData(); // Load new data when feature changes
+    async onFeatureChange() {
+      console.log('Feature change triggered:', {
+        selectedFeatureType: this.selectedFeatureType,
+        selectedFeature: this.selectedFeature,
+        selectedTextureBand: this.selectedTextureBand,
+        selectedTextureType: this.selectedTextureType
+      });
+      
+      // Automatically load data when feature changes
+      if (this.selectedFeatureType === 'vegetation' && this.selectedFeature) {
+        console.log('Loading vegetation data...');
+        await this.loadTimelineData();
+        this.$nextTick(() => {
+          if (!this.chart) {
+            this.initializeChart();
+          }
+      this.updateChart();
+        });
+      } else if (this.selectedFeatureType === 'texture' && this.selectedTextureBand && this.selectedTextureType) {
+        console.log('Loading texture data...');
+        await this.loadTimelineData();
+        this.$nextTick(() => {
+          if (!this.chart) {
+            this.initializeChart();
+          }
+          this.updateChart();
+        });
+      } else if (this.selectedFeatureType === 'morphology' && this.selectedFeature) {
+        // For morphology, we'll need to implement the API call
+        console.log('Morphology feature selected:', this.selectedFeature);
+      } else {
+        console.log('Incomplete selection - not loading data');
+      }
     },
     
     updateChart() {
-      if (!this.chart) return;
+      if (!this.chart) {
+        console.warn('Chart not initialized, cannot update');
+        return;
+      }
       
       this.loading = true;
+      console.log('Updating chart...');
       
       try {
         const data = this.getChartData();
+        console.log('Chart data:', data);
+        
+        if (data.labels.length === 0) {
+          console.warn('No data to display in chart');
+          // Clear the chart
+          this.chart.data.labels = [];
+          this.chart.data.datasets = [];
+          this.chart.update();
+          return;
+        }
         
         this.chart.data.labels = data.labels;
         this.chart.data.datasets = data.datasets;
@@ -644,9 +924,7 @@ export default {
         this.chart.options.plugins.title.text = this.getChartTitle();
         
         this.chart.update('active');
-        if (this.showThumbnails) {
-          this.createThumbnailElements();
-        }
+        console.log('Chart updated successfully');
       } catch (error) {
         console.error('Error updating chart:', error);
       } finally {
@@ -657,12 +935,39 @@ export default {
     getChartData() {
       let timelineData = [];
       
+      console.log('Getting chart data for:', {
+        selectedFeatureType: this.selectedFeatureType,
+        selectedFeature: this.selectedFeature,
+        selectedTextureBand: this.selectedTextureBand,
+        selectedTextureType: this.selectedTextureType,
+        vegetationData: this.vegetationData,
+        textureData: this.textureData,
+        plantDates: this.plantDates
+      });
+      
       if (this.selectedFeatureType === 'vegetation') {
-        if (!this.selectedFeature || !this.vegetationData) return { labels: [], datasets: [] };
-        timelineData = this.vegetationData.filter(v => this.isDateInRange(v.date));
+        if (!this.selectedFeature || !this.vegetationData) {
+          console.log('No vegetation data or feature selected');
+          return { labels: [], datasets: [] };
+        }
+        timelineData = this.vegetationData.filter(v => 
+          this.isDateInRange(v.date)
+        );
+        console.log('Filtered vegetation timeline data:', timelineData);
       } else if (this.selectedFeatureType === 'texture') {
-        if (!this.selectedTextureBand || !this.selectedTextureType || !this.textureData) return { labels: [], datasets: [] };
-        timelineData = this.textureData.filter(t => this.isDateInRange(t.date));
+        if (!this.selectedTextureBand || !this.selectedTextureType || !this.textureData) {
+          console.log('No texture data or band/type selected:', {
+            selectedTextureBand: this.selectedTextureBand,
+            selectedTextureType: this.selectedTextureType,
+            textureData: this.textureData
+          });
+          return { labels: [], datasets: [] };
+        }
+        console.log('Raw texture data before filtering:', this.textureData);
+        timelineData = this.textureData.filter(t => 
+          this.isDateInRange(t.date)
+        );
+        console.log('Filtered texture timeline data:', timelineData);
       }
       
       // Sort by date
@@ -805,77 +1110,6 @@ export default {
       event.target.src = 'https://via.placeholder.com/200x150?text=Image+Not+Available';
     },
 
-    createThumbnailElements() {
-      if (!this.showThumbnails || !this.chart || !this.currentData.length) return;
-      
-      const dataWithImages = this.currentData.filter(d => d.image_key);
-      const container = this.$refs.timelineChart.parentElement;
-      
-      // Remove existing thumbnails
-      const existingThumbnails = container.querySelectorAll('.chart-thumbnail');
-      existingThumbnails.forEach(el => el.remove());
-      
-      dataWithImages.forEach((dataPoint) => {
-        const datasetIndex = 0;
-        const dataIndex = this.currentData.findIndex(d => d.date === dataPoint.date);
-        
-        if (dataIndex === -1) return;
-        
-        const meta = this.chart.getDatasetMeta(datasetIndex);
-        const point = meta.data[dataIndex];
-        
-        if (!point) return;
-        
-        // Create thumbnail element
-        const thumbnail = document.createElement('div');
-        thumbnail.className = 'chart-thumbnail';
-        thumbnail.style.cssText = `
-          position: absolute;
-          width: 40px;
-          height: 40px;
-          border: 2px solid #4ade80;
-          border-radius: 4px;
-          overflow: hidden;
-          background: white;
-          z-index: 10;
-          cursor: pointer;
-          transition: transform 0.2s ease;
-        `;
-        
-        thumbnail.style.left = `${point.x - 20}px`;
-        thumbnail.style.top = `${point.y - 50}px`;
-        
-        // Create image element
-        const img = document.createElement('img');
-        img.src = dataPoint.image_key;
-        img.style.cssText = `
-          width: 100%;
-          height: 100%;
-          object-fit: cover;
-        `;
-        
-        img.onerror = () => {
-          thumbnail.innerHTML = '<div style="display: flex; align-items: center; justify-content: center; height: 100%; color: #666; font-size: 10px;">No Image</div>';
-        };
-        
-        thumbnail.appendChild(img);
-        container.appendChild(thumbnail);
-        
-        // Add hover effect
-        thumbnail.addEventListener('mouseenter', () => {
-          thumbnail.style.transform = 'scale(1.2)';
-        });
-        
-        thumbnail.addEventListener('mouseleave', () => {
-          thumbnail.style.transform = 'scale(1)';
-        });
-        
-        // Add click handler to show full image
-        thumbnail.addEventListener('click', () => {
-          this.showFullImage(dataPoint.image_key, dataPoint.date);
-        });
-      });
-    },
 
     showFullImage(imageUrl, date) {
       // Create modal or use existing modal system
@@ -1081,7 +1315,8 @@ export default {
   margin-bottom: 16px;
 }
 
-.retry-btn {
+.retry-btn,
+.load-btn {
   background: #4ade80;
   color: #000;
   border: none;
@@ -1093,7 +1328,8 @@ export default {
   transition: background 0.2s ease;
 }
 
-.retry-btn:hover {
+.retry-btn:hover,
+.load-btn:hover {
   background: #22c55e;
 }
 
@@ -1242,6 +1478,22 @@ export default {
   color: rgba(255, 255, 255, 0.7);
   font-size: 12px;
   font-weight: 500;
+}
+
+.texture-description,
+.feature-description {
+  margin-top: 8px;
+  padding: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 4px;
+  border-left: 3px solid #4ade80;
+}
+
+.texture-description small,
+.feature-description small {
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .stats-summary {

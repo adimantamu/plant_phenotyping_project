@@ -6,3 +6,9 @@ __pycache__/
 /images/test_plant
 *.pt
 summary_commands.sh
+
+# Frontend cache directory
+frontend/node_modules/.cache/
+
+# Python virtual environment
+venv/

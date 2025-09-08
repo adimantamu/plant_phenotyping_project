@@ -3,11 +3,21 @@
 Morphological Image Generation Script
 
 This script processes plant images from S3 to generate morphological analysis images
-for all plants and dates. It uses the existing morphology.py logic and saves all
+for all plants and dates. It uses the existing pipeline_runner.py logic and saves all
 output images to AWS S3.
 
+The script automatically skips processing plants that already have processed files
+for a given date, checking for the existence of key output files (original.png, mask.png).
+
 Usage:
-    python create_images.py
+    # Process all species and plants (default behavior)
+    python3 create_images.py
+    
+    # Process all dates for a specific plant
+    python3 create_images.py --species Sorghum --plant plant1 --all-dates
+    
+    # Show help
+    python3 create_images.py --help
 """
 
 import os
@@ -16,19 +26,41 @@ import logging
 from datetime import datetime, date
 from pathlib import Path
 from typing import Dict, List, Tuple, Optional
+from collections import defaultdict
+
+# Load environment variables from .env file
+try:
+    from dotenv import load_dotenv
+    # Try to load from the correct .env file location
+    env_file = Path(__file__).parent.parent / 'docker' / 'common' / '.env'
+    if env_file.exists():
+        load_dotenv(env_file)
+    else:
+        # Fallback to default dotenv behavior
+        load_dotenv()
+except ImportError:
+    # If python-dotenv is not available, try to load manually
+    env_file = Path(__file__).parent.parent / 'docker' / 'common' / '.env'
+    if env_file.exists():
+        with open(env_file, 'r') as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith('#') and '=' in line:
+                    key, value = line.split('=', 1)
+                    os.environ[key.strip()] = value.strip()
 
 # Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler('morphology_generation.log'),
-        logging.StreamHandler(sys.stdout)
-    ]
+# logging.basicConfig(
+#     level=logging.INFO,
+#     format='%(asctime)s - %(levelname)s - %(message)s',
+#     handlers=[
+#         logging.FileHandler('morphology_generation.log'),
+#         logging.StreamHandler(sys.stdout)
+#     ]
 )
 logger = logging.getLogger(__name__)
 
-class MorphologyImageGenerator:
+class ImageGenerator:
     """Main class for generating morphological images from S3 plant data."""
     
     def __init__(self, output_base_path: str = "results"):
@@ -42,11 +74,41 @@ class MorphologyImageGenerator:
         self.s3_bucket = os.getenv('S3_BUCKET_NAME')
         if not self.s3_bucket:
             logger.error("S3_BUCKET_NAME environment variable not set")
+            logger.error("Please check your .env file or set the environment variable")
+            logger.error("Expected format: S3_BUCKET_NAME=your-bucket-name")
             sys.exit(1)
             
         self.output_base_path = Path(output_base_path)
         self.s3_client = None
         self._init_s3_client()
+        
+        # Track processed dates for each plant
+        self.processed_dates = defaultdict(set)  # plant_id -> set of dates
+        
+        # Initialize database connection
+        self.db_session = None
+        self._init_database()
+        
+    def _init_database(self):
+        """Initialize database connection."""
+        try:
+            # Add backend directory to path for imports
+            project_root = os.path.join(os.path.dirname(__file__), '..')
+            sys.path.insert(0, os.path.join(project_root, 'backend'))
+            
+            from db.database import SessionLocal
+            from db.models import Plant
+            from services.db_service import PlantService
+            
+            self.db_session = SessionLocal()
+            self.Plant = Plant
+            self.PlantService = PlantService
+            logger.info("Successfully connected to database")
+            
+        except Exception as e:
+            logger.error(f"Error connecting to database: {e}")
+            logger.error("Database updates will be skipped")
+            self.db_session = None
         
     def _init_s3_client(self):
         """Initialize S3 client with error handling."""
@@ -107,7 +169,7 @@ class MorphologyImageGenerator:
             
             dates = []
             for prefix_obj in response.get('CommonPrefixes', []):
-                print(prefix_obj)
+                # print(prefix_obj)
                 date_str = prefix_obj['Prefix'].split('/')[-2]  # Get date from path
                 if self._is_valid_date(date_str):
                     dates.append(date_str)
@@ -145,31 +207,20 @@ class MorphologyImageGenerator:
     def _is_valid_date(self, date_str: str) -> bool:
         """Check if a string represents a valid date format."""
         try:
-            datetime.strptime(date_str, '%Y_%m_%d')
+            datetime.strptime(date_str, '%Y-%m-%d')
             return True
         except ValueError:
             return False
     
-    def download_image_from_s3(self, key: str) -> Optional[bytes]:
-        """Download an image from S3 and return as bytes."""
-        try:
-            response = self.s3_client.get_object(Bucket=self.s3_bucket, Key=key)
-            image_data = response['Body'].read()
-            return image_data
-        except Exception as e:
-            logger.error(f"Error downloading image {key}: {e}")
-            return None
-    
-    def find_frame8_image(self, species: str, date_str: str, plant_name: str) -> Optional[bytes]:
+    def find_frame8_image_key(self, species: str, date_str: str, plant_name: str) -> Optional[str]:
         """
-        Find and download the plant#_frame8.tif image for a plant.
+        Find the S3 key for the plant#_frame8.tif image for a plant.
         
         Returns:
-            Frame 8 image bytes or None if not found
+            S3 key for frame 8 image or None if not found
         """
         base_prefix = f"{species}_dataset/{date_str}/{plant_name}/"
         
-        # Look for frame 8 image
         try:
             # List objects in plant folder
             response = self.s3_client.list_objects_v2(
@@ -177,211 +228,126 @@ class MorphologyImageGenerator:
                 Prefix=base_prefix
             )
             
-            frame8_key = None
-            
             for obj in response.get('Contents', []):
                 key = obj['Key']
                 if f"{plant_name}_frame8.tif" in key:
-                    frame8_key = key
-                    break
+                    return key
             
-            if not frame8_key:
-                logger.warning(f"Frame 8 image not found for {plant_name} on {date_str}")
-                return None
-            
-            # Download image
-            frame8_img = self.download_image_from_s3(frame8_key)
-            
-            if frame8_img is None:
-                logger.warning(f"Failed to download frame 8 image for {plant_name} on {date_str}")
-                return None
-            
-            logger.info(f"Successfully downloaded frame 8 image for {plant_name} on {date_str}")
-            return frame8_img
+            logger.warning(f"Frame 8 image not found for {plant_name} on {date_str}")
+            return None
             
         except Exception as e:
             logger.error(f"Error finding frame 8 image for {plant_name} on {date_str}: {e}")
             return None
     
-    def process_morphology(self, frame8_img_bytes: bytes, plant_name: str) -> Dict:
+    def check_plant_date_processed(self, species: str, plant_name: str, date_str: str) -> bool:
         """
-        Process morphological analysis using the existing morphology.py logic.
-        """
-        try:
-            # Import morphology processing
-            sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
-            from morphology import create_morphology_outputs
-            
-            # Convert bytes to numpy array for processing
-            import numpy as np
-            from PIL import Image
-            import io
-            
-            # Convert bytes to PIL Image
-            pil_image = Image.open(io.BytesIO(frame8_img_bytes))
-            
-            # Convert to numpy array
-            img_array = np.array(pil_image)
-            
-            # Create a simple mask (you may want to implement proper mask generation)
-            if len(img_array.shape) == 3:
-                # Convert to grayscale for simple mask
-                gray = np.mean(img_array, axis=2).astype(np.uint8)
-                mask = (gray > 50).astype(np.uint8) * 255
-            else:
-                mask = img_array
-            
-            # Prepare data for morphology processing
-            plant_data = {
-                plant_name: {
-                    "composite": img_array,
-                    "mask": mask
-                }
-            }
-            
-            # Process morphology using the existing pipeline
-            morphology_results = create_morphology_outputs(plant_data)
-            
-            if not morphology_results or plant_name not in morphology_results:
-                logger.warning(f"No morphology results for {plant_name}")
-                return {"images": {}}
-            
-            logger.info(f"Successfully processed morphology for {plant_name}")
-            return morphology_results[plant_name]
-            
-        except Exception as e:
-            logger.error(f"Error in morphology processing: {e}")
-            return {"images": {}}
-    
-    def save_and_upload_images(self, species: str, plant_name: str, date_str: str, 
-                             morphology_results: Dict) -> bool:
-        """
-        Extract images from morphology results and save/upload them to S3.
+        Check if a plant-date combination has already been processed by looking for existing files.
+        
+        Returns:
+            True if already processed, False otherwise
         """
         try:
-            # Create local output directory structure
-            output_dir = self.output_base_path / f"{species}_results" / "timeline_images" / plant_name / "morphology" / date_str
-            output_dir.mkdir(parents=True, exist_ok=True)
+            # Check for key files that indicate processing is complete
+            prefix = f"results/{species}_results/timeline_images/{plant_name}/{date_str}/"
+            key_files = ["original.png", "mask.png"]
             
-            images = morphology_results.get('images', {})
-            saved_count = 0
-            uploaded_count = 0
+            for file_name in key_files:
+                s3_key = f"{prefix}{file_name}"
+                try:
+                    self.s3_client.head_object(Bucket=self.s3_bucket, Key=s3_key)
+                    logger.info(f"Found existing file {s3_key} - {plant_name} on {date_str} already processed")
+                    return True
+                except Exception:
+                    # File doesn't exist, continue checking
+                    continue
             
-            for feature_name, image_data in images.items():
-                if image_data is not None:
-                    try:
-                        # Handle different image data types
-                        if isinstance(image_data, str) and image_data.startswith("PLACEHOLDER"):
-                            # Create placeholder text file
-                            output_path = output_dir / f"{feature_name}.txt"
-                            with open(output_path, 'w') as f:
-                                f.write(f"Placeholder for {feature_name}\n")
-                                f.write(f"Plant: {plant_name}\n")
-                                f.write(f"Date: {date_str}\n")
-                                f.write(f"Species: {species}\n")
-                                f.write(f"Status: {image_data}\n")
-                            
-                            # Upload placeholder to S3
-                            s3_key = f"results/{species}_results/timeline_images/{plant_name}/morphology/{date_str}/{feature_name}.txt"
-                            self.upload_file_to_s3(output_path, s3_key)
-                            uploaded_count += 1
-                            
-                        elif hasattr(image_data, 'shape'):  # NumPy array
-                            # Save as image file
-                            try:
-                                from PIL import Image
-                                if len(image_data.shape) == 2:  # Grayscale
-                                    pil_image = Image.fromarray(image_data, mode='L')
-                                else:  # RGB or other
-                                    pil_image = Image.fromarray(image_data)
-                                
-                                output_path = output_dir / f"{feature_name}.png"
-                                pil_image.save(output_path, 'PNG')
-                                
-                                # Upload image to S3
-                                s3_key = f"results/{species}_results/timeline_images/{plant_name}/morphology/{date_str}/{feature_name}.png"
-                                self.upload_file_to_s3(output_path, s3_key)
-                                uploaded_count += 1
-                                
-                            except Exception as img_error:
-                                logger.warning(f"Could not save {feature_name} as image: {img_error}")
-                                # Fallback to text file
-                                output_path = output_dir / f"{feature_name}.txt"
-                                with open(output_path, 'w') as f:
-                                    f.write(f"Image data for {feature_name}\n")
-                                    f.write(f"Shape: {image_data.shape}\n")
-                                    f.write(f"Dtype: {image_data.dtype}\n")
-                                
-                                # Upload text file to S3
-                                s3_key = f"results/{species}_results/timeline_images/{plant_name}/morphology/{date_str}/{feature_name}.txt"
-                                self.upload_file_to_s3(output_path, s3_key)
-                                uploaded_count += 1
-                        
-                        else:
-                            # Unknown data type - save as text
-                            output_path = output_dir / f"{feature_name}.txt"
-                            with open(output_path, 'w') as f:
-                                f.write(f"Data for {feature_name}\n")
-                                f.write(f"Type: {type(image_data)}\n")
-                                f.write(f"Content: {str(image_data)[:100]}\n")
-                            
-                            # Upload text file to S3
-                            s3_key = f"results/{species}_results/timeline_images/{plant_name}/morphology/{date_str}/{feature_name}.txt"
-                            self.upload_file_to_s3(output_path, s3_key)
-                            uploaded_count += 1
-                        
-                        saved_count += 1
-                        
-                    except Exception as e:
-                        logger.warning(f"Error saving {feature_name}: {e}")
-                        continue
-            
-            logger.info(f"Saved {saved_count} morphological outputs locally and uploaded {uploaded_count} to S3 for {plant_name} on {date_str}")
-            return True
-            
-        except Exception as e:
-            logger.error(f"Error saving morphology outputs for {plant_name} on {date_str}: {e}")
             return False
-    
-    def upload_file_to_s3(self, local_path: Path, s3_key: str) -> bool:
-        """Upload a file to S3."""
-        try:
-            with open(local_path, 'rb') as file_obj:
-                self.s3_client.upload_fileobj(file_obj, self.s3_bucket, s3_key)
-            logger.debug(f"Uploaded {local_path} to S3: {s3_key}")
-            return True
+            
         except Exception as e:
-            logger.error(f"Error uploading {local_path} to S3: {e}")
+            logger.warning(f"Error checking if {plant_name} on {date_str} is already processed: {e}")
             return False
-    
+
     def process_plant_date(self, species: str, plant_name: str, date_str: str) -> bool:
         """
-        Process a single plant-date combination.
+        Process a single plant-date combination using pipeline_runner.
         """
         try:
+            # Check if already processed
+            if self.check_plant_date_processed(species, plant_name, date_str):
+                logger.info(f"Skipping {plant_name} on {date_str} - already processed")
+                print(f"Skipping {plant_name} on {date_str} - already processed")
+                return True  # Return True since it's "successfully" skipped
+            
             logger.info(f"Processing {plant_name} on {date_str}")
             
-            # Download frame 8 image
-            frame8_img = self.find_frame8_image(species, date_str, plant_name)
+            # Find frame 8 image key
+            frame8_key = self.find_frame8_image_key(species, date_str, plant_name)
             
-            if frame8_img is None:
+            if frame8_key is None:
                 logger.warning(f"Skipping {plant_name} on {date_str} - frame 8 image not available")
                 return False
             
-            # Process morphology using existing logic
-            morphology_results = self.process_morphology(frame8_img, plant_name)
+            # Import and use pipeline_runner
+            # Add both backend/services (for pipeline_runner) and project root (for src modules)
+            project_root = os.path.join(os.path.dirname(__file__), '..')
+            sys.path.insert(0, os.path.join(project_root, 'backend', 'services'))
+            sys.path.insert(0, project_root)
+            from pipeline_runner import process_plant_image
             
-            if not morphology_results or not morphology_results.get('images'):
-                logger.warning(f"No morphology results for {plant_name} on {date_str}")
-                return False
+            # Process using pipeline_runner
+            logger.info(f"Running pipeline for {plant_name} on {date_str}")
+            _ = process_plant_image(self.s3_bucket, frame8_key)
+
+            # Track the processed date for this plant
+            plant_id = f"{species}_{plant_name}"
+            capture_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+            self.processed_dates[plant_id].add(capture_date)
+            logger.info(f"Tracked processed date {date_str} for plant {plant_id}")
+
+            return True
             
-            # Extract images and upload to S3
-            success = self.save_and_upload_images(
-                species, plant_name, date_str, 
-                morphology_results
-            )
+        #     if result is None:
+        #         logger.warning(f"Pipeline failed for {plant_name} on {date_str}")
+        #         return False
             
-            return success
+        #     # Extract morphology results and save to specified S3 location
+        #     if 'morphology_images' in result and result['morphology_images']:
+        #         morphology_images = result['morphology_images']
+                
+        #         # Save each morphology feature to the specified S3 location
+        #         for feature_name, image_data in morphology_images.items():
+        #             if image_data is not None:
+        #                 # Create the specified S3 key structure
+        #                 s3_key = f"results/{species}_results/timeline_images/{plant_name}/morphology/{date_str}/{feature_name}.txt"
+                        
+        #                 # Save as text file (as specified in the requirement)
+        #                 try:
+        #                     import io
+        #                     content = f"Feature: {feature_name}\nPlant: {plant_name}\nDate: {date_str}\nSpecies: {species}\n"
+                            
+        #                     # If it's a numpy array, add shape info
+        #                     if hasattr(image_data, 'shape'):
+        #                         content += f"Image Shape: {image_data.shape}\nImage Dtype: {image_data.dtype}\n"
+                            
+        #                     # Upload to S3
+        #                     self.s3_client.upload_fileobj(
+        #                         io.BytesIO(content.encode('utf-8')),
+        #                         self.s3_bucket,
+        #                         s3_key,
+        #                         ExtraArgs={'ContentType': 'text/plain'}
+        #                     )
+        #                     logger.debug(f"Uploaded {feature_name} to {s3_key}")
+                            
+        #                 except Exception as e:
+        #                     logger.warning(f"Failed to upload {feature_name}: {e}")
+        #                     continue
+                
+        #         logger.info(f"Successfully processed and saved morphology for {plant_name} on {date_str}")
+        #         return True
+        #     else:
+        #         logger.warning(f"No morphology results for {plant_name} on {date_str}")
+        #         return False
             
         except Exception as e:
             logger.error(f"Error processing {plant_name} on {date_str}: {e}")
@@ -441,6 +407,116 @@ class MorphologyImageGenerator:
         
         return stats
     
+    def process_plant_all_dates(self, species: str, plant_name: str) -> Dict[str, int]:
+        """
+        Process all dates for a specific plant.
+        
+        Args:
+            species: Species name (e.g., 'Sorghum')
+            plant_name: Plant name (e.g., 'plant1')
+            
+        Returns:
+            Dictionary with processing statistics
+        """
+        logger.info(f"Processing all dates for {species} - {plant_name}")
+        
+        # Get all dates for this species
+        dates = self.list_dates_for_species(species)
+        
+        if not dates:
+            logger.warning(f"No dates found for {species}")
+            return {"total": 0, "success": 0, "failed": 0}
+        
+        total_dates = len(dates)
+        successful_dates = 0
+        failed_dates = 0
+        
+        logger.info(f"Found {total_dates} dates for {species} - {plant_name}: {dates}")
+        
+        # Process each date for this plant
+        for date_str in dates:
+            logger.info(f"Processing {species} - {plant_name} on {date_str}")
+            
+            if self.process_plant_date(species, plant_name, date_str):
+                successful_dates += 1
+                logger.info(f"✓ Successfully processed {species} - {plant_name} on {date_str}")
+            else:
+                failed_dates += 1
+                logger.warning(f"✗ Failed to process {species} - {plant_name} on {date_str}")
+        
+        # Final statistics
+        stats = {
+            "total": total_dates,
+            "success": successful_dates,
+            "failed": failed_dates
+        }
+        
+        logger.info(f"Completed processing all dates for {species} - {plant_name}. "
+                   f"Total: {total_dates}, Success: {successful_dates}, Failed: {failed_dates}")
+        
+        # Update plant dates in database
+        logger.info(f"\n{'='*50}")
+        logger.info("UPDATING PLANT DATES IN DATABASE")
+        logger.info(f"{'='*50}")
+        self.update_plant_dates_in_database()
+        
+        return stats
+    
+    def update_plant_dates_in_database(self):
+        """Update the plant.dates_captured field in the database with processed dates."""
+        if not self.db_session:
+            logger.warning("Database connection not available, skipping date updates")
+            return
+        
+        try:
+            updated_plants = 0
+            for plant_id, dates in self.processed_dates.items():
+                if dates:  # Only update if we have dates
+                    # Convert set to sorted list
+                    dates_list = sorted(list(dates))
+                    
+                    # Get or create plant
+                    plant = self.db_session.query(self.Plant).filter(self.Plant.id == plant_id).first()
+                    
+                    if plant:
+                        # Update existing plant
+                        if plant.dates_captured is None:
+                            plant.dates_captured = dates_list
+                        else:
+                            # Merge with existing dates and remove duplicates
+                            existing_dates = set(plant.dates_captured)
+                            new_dates = existing_dates.union(dates)
+                            plant.dates_captured = sorted(list(new_dates))
+                        
+                        logger.info(f"Updated plant {plant_id} with {len(dates_list)} new dates")
+                    else:
+                        # Create new plant (extract species from plant_id)
+                        species = plant_id.split('_')[0] if '_' in plant_id else 'Unknown'
+                        plant = self.Plant(
+                            id=plant_id,
+                            species=species,
+                            dates_captured=dates_list
+                        )
+                        self.db_session.add(plant)
+                        logger.info(f"Created new plant {plant_id} for species {species} with {len(dates_list)} dates")
+                    
+                    updated_plants += 1
+            
+            # Commit all changes
+            self.db_session.commit()
+            logger.info(f"Successfully updated {updated_plants} plants in database")
+            
+        except Exception as e:
+            logger.error(f"Error updating plant dates in database: {e}")
+            self.db_session.rollback()
+            raise
+    
+    def cleanup(self):
+        """Clean up database connection."""
+        if self.db_session:
+            self.db_session.close()
+            logger.info("Database connection closed")
+    
     def run(self) -> Dict[str, Dict[str, int]]:
         """
         Main execution method. Processes all species automatically.
@@ -479,15 +555,50 @@ class MorphologyImageGenerator:
         logger.info(f"  Failed: {total_failed}")
         logger.info(f"  Success rate: {(total_success/total_processed*100):.1f}%" if total_processed > 0 else "N/A")
         
+        # Update plant dates in database
+        logger.info(f"\n{'='*50}")
+        logger.info("UPDATING PLANT DATES IN DATABASE")
+        logger.info(f"{'='*50}")
+        self.update_plant_dates_in_database()
+        
         return results
 
 
 def main():
     """Main entry point."""
+    import argparse
+    
+    parser = argparse.ArgumentParser(description='Generate morphological images from S3 plant data')
+    parser.add_argument('--species', type=str, help='Species name (e.g., Sorghum)')
+    parser.add_argument('--plant', type=str, help='Plant name (e.g., plant1)')
+    parser.add_argument('--all-dates', action='store_true', 
+                       help='Process all dates for the specified plant (requires --species and --plant)')
+    
+    args = parser.parse_args()
+    
+    generator = None
     try:
-        # Create generator and run
-        generator = MorphologyImageGenerator()
+        # Create generator
+        generator = ImageGenerator()
         
+        # Check if processing specific plant across all dates
+        if args.all_dates:
+            if not args.species or not args.plant:
+                logger.error("--all-dates requires both --species and --plant arguments")
+                sys.exit(1)
+            
+            logger.info(f"Processing all dates for {args.species} - {args.plant}")
+            stats = generator.process_plant_all_dates(args.species, args.plant)
+            
+            # Exit with error code if any failures
+            if stats['failed'] > 0:
+                logger.warning(f"Completed with {stats['failed']} failures")
+                sys.exit(1)
+            else:
+                logger.info("All processing completed successfully!")
+                sys.exit(0)
+        
+        # Default behavior: process all species
         results = generator.run()
         
         # Exit with error code if any failures
@@ -505,6 +616,10 @@ def main():
     except Exception as e:
         logger.error(f"Unexpected error: {e}")
         sys.exit(1)
+    finally:
+        # Ensure cleanup is called
+        if generator:
+            generator.cleanup()
 
 
 if __name__ == "__main__":

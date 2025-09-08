@@ -151,7 +151,7 @@ def get_plant_database_data(species: str, plant_id: str, date: str):
         # Get texture images
         textureImages = {}
         for texture in texture_data:
-            textureImages[f"{texture.band_name}_{texture.texture_type}"] = texture.texture_image_key
+            textureImages[f"{texture.band_name}_{texture.texture_type}"] = f"https://plant-analysis-data.s3.us-east-2.amazonaws.com/results/{species}_results/timeline_images/{plant_id}/{date}/texture/{texture.band_name}/{texture.texture_type}.png"
         
         # Get vegetation index data from timeline on specific date
         veg_data = db.query(VegetationIndexTimeline).filter(
@@ -162,7 +162,7 @@ def get_plant_database_data(species: str, plant_id: str, date: str):
         # Get vegetation indices images
         vegImages = {}
         for veg in veg_data:
-            vegImages[veg.index_type] = veg.index_image_key
+            vegImages[veg.index_type] = f"https://plant-analysis-data.s3.us-east-2.amazonaws.com/results/{species}_results/timeline_images/{plant_id}/{date}/vegetation_indices/{veg.index_type}.png"
         
         # Get vegetation indices table data
         vegTable = []
@@ -280,7 +280,7 @@ def get_vegetation_timeline(species: str, plant_id: str, index_type: str):
                     "q75": v.q75,
                     "min": v.min,
                     "max": v.max,
-                    "image_key": v.index_image_key
+                    "image_key": f"https://plant-analysis-data.s3.us-east-2.amazonaws.com/results/{species}_results/timeline_images/{plant_id}/{v.date_captured}/vegetation_indices/{index_type}.png"
                 } for v in timeline_data
             ]
         }
@@ -369,7 +369,7 @@ def get_texture_timeline(species: str, plant_id: str, band_name: str, texture_ty
                     "q75": t.q75,
                     "min": t.min,
                     "max": t.max,
-                    "image_key": t.texture_image_key
+                    "image_key": f"https://plant-analysis-data.s3.us-east-2.amazonaws.com/results/{species}_results/timeline_images/{plant_id}/{t.date_captured}/texture/{band_name}/{texture_type}.png"
                 } for t in timeline_data
             ]
         }
@@ -377,3 +377,29 @@ def get_texture_timeline(species: str, plant_id: str, band_name: str, texture_ty
     except Exception as e:
         print(f"Error getting texture timeline: {e}")
         raise HTTPException(status_code=500, detail=f"Error retrieving texture timeline: {str(e)}")
+
+@router.get("/plant-dates/{species}/{plant_id}")
+def get_plant_dates(species: str, plant_id: str):
+    """
+    Get available dates for a specific plant from plants.dates_captured.
+    """
+    try:
+        db = next(get_db())
+        
+        plant = db.query(Plant).filter(
+            Plant.id == f"{species}_{plant_id}"
+        ).first()
+        
+        if not plant:
+            raise HTTPException(status_code=404, detail="Plant not found")
+        
+        dates = [str(date) for date in plant.dates_captured] if plant.dates_captured else []
+        
+        return {
+            "plant_id": f"{species}_{plant_id}",
+            "dates": sorted(dates)
+        }
+        
+    except Exception as e:
+        print(f"Error getting plant dates: {e}")
+        raise HTTPException(status_code=500, detail=f"Error retrieving plant dates: {str(e)}")
