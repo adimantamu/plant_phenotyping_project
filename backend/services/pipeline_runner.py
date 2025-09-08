@@ -22,7 +22,7 @@ from src.feature_texture import analyze_texture_features, compute_texture_featur
 
 from torchvision import transforms
 import torch.nn.functional as F
-from transformers import AutoModelForImageSegmentation
+from transformers import AutoModelForImageSegmentation, AutoProcessor
 from huggingface_hub import login
 
 from src.data_loader import load_single_frame_from_s3
@@ -99,6 +99,7 @@ def save_morph_csv(morph_results, bucket, key):
 # -----------------------------
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 try:
+    RMBG_PROCESSOR = AutoProcessor.from_pretrained("briaai/RMBG-2.0", trust_remote_code=True)
     RMBG = (AutoModelForImageSegmentation
             .from_pretrained("briaai/RMBG-2.0", trust_remote_code=True)
             .eval()
@@ -106,6 +107,7 @@ try:
     torch.set_float32_matmul_precision('high')
 except Exception as e:
     RMBG = None
+    RMBG_PROCESSOR = None
     print(f"[WARN] Could not load RMBG-2.0 model: {e}")
     print(f"[WARN] Error details: {str(e)}")
 
@@ -223,26 +225,39 @@ def process_plant_image(bucket, key):
             print("[ERROR] RMBG model not available; cannot segment.")
             return None
 
-        # Convert masked image to PIL (this is the input_images from your code)
+        # Convert masked image to PIL
         pil = Image.fromarray(cv2.cvtColor(masked, cv2.COLOR_BGR2RGB))
-        input_images = TRANSFORM_IMAGE(pil).unsqueeze(0).to(DEVICE)
-        print(f"DEBUG: input_images shape: {input_images.shape}")
-        
-        # Prediction using your exact RMBG-2.0 code
+
+        # Use RMBG-2.0 processor for preprocessing
+        if RMBG is None or RMBG_PROCESSOR is None:
+            print("[ERROR] RMBG model not available; cannot segment.")
+            return None
+
+        inputs = RMBG_PROCESSOR(images=pil, return_tensors="pt")
+        pixel_values = inputs["pixel_values"].to(DEVICE)
+
+        # Prediction using processor-based inputs (BiRefNet expects tensor as positional arg)
         with torch.no_grad():
-            preds = RMBG(input_images)[-1].sigmoid().cpu()
-        
-        # Convert to numpy for further processing (same as your code)
-        pred = preds[0].squeeze().numpy()
-        print(f"DEBUG: pred shape: {pred.shape}")
+            outputs = RMBG(pixel_values)
+
+        # Handle RMBG-2.0 output format - get the last prediction and squeeze properly
+        pred = outputs[-1].sigmoid().cpu()
+        if pred.dim() == 4:  # (batch, channels, H, W)
+            pred = pred[0].squeeze()  # Remove batch and channel dims
+        elif pred.dim() == 3:  # (batch, H, W) or (channels, H, W)
+            pred = pred[0] if pred.shape[0] == 1 else pred.squeeze()
+        pred = pred.numpy()
+        print(f"DEBUG: pred shape after processing: {pred.shape}")
 
         mask_pred = (pred > 0.5).astype(np.uint8) * 255
         mask_full = cv2.resize(mask_pred, (W, H), interpolation=cv2.INTER_NEAREST)
+        
+        # Ensure mask is single channel for OpenCV
+        if len(mask_full.shape) > 2:
+            mask_full = mask_full[:, :, 0] if mask_full.shape[2] == 1 else cv2.cvtColor(mask_full, cv2.COLOR_BGR2GRAY)
 
         # Largest connected component
         n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(mask_full, 8)
-        print(f"DEBUG: n_lbl: {n_lbl}")
-        print(f"DEBUG: stats: {stats}")
 
         if n_lbl > 1:
             largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
@@ -284,6 +299,7 @@ def process_plant_image(bucket, key):
 
     # 4) Vegetation indices (over flats) + JSON (commented out for timeline images script)
     print("▶ Computing vegetation Images")
+    
     flats = compute_veg_indices(flats, bucket, prefix) #Generates vegetation images
     # veg_features = compute_veg_index_features(flats)
     # save_json_to_s3(veg_features, bucket, f"{prefix}/vegetation_indices/vegetation_features.json")

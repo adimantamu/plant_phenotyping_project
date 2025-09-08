@@ -57,7 +57,7 @@ except ImportError:
 #         logging.FileHandler('morphology_generation.log'),
 #         logging.StreamHandler(sys.stdout)
 #     ]
-)
+#)
 logger = logging.getLogger(__name__)
 
 class ImageGenerator:
