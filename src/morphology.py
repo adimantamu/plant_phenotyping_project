@@ -5,7 +5,7 @@ import matplotlib
 matplotlib.use("Agg")  # safe for headless servers
 import matplotlib.pyplot as plt
 from plantcv import plantcv as pcv
-
+import os
 # -----------------------------
 # Global PCV params
 # -----------------------------
@@ -147,14 +147,19 @@ def create_morphology_outputs(refined_plants: dict):
             # --- get & sanitize inputs
             img_raw = pdata.get("composite")
             mask_raw = pdata.get("mask")
+            #change img_raw to rgb
+            img_raw = cv2.cvtColor(img_raw, cv2.COLOR_BGR2RGB)
+            #mask out img_raw using mask_raw
+            img_raw = cv2.bitwise_and(img_raw, img_raw, mask=mask_raw)
+            img = img_raw
+            mask = mask_raw
+            print(f"processing {plant_id} image and mask") 
+            # mask = preprocess_mask(mask_raw, kernel_size=7, min_area=1000)
 
-            img = sanitize_image_for_pcv(img_raw)
-            mask = preprocess_mask(mask_raw, kernel_size=7, min_area=1000)
-
-            if img is None or mask is None:
-                print(f"⚠ Skipping {plant_id}: invalid composite/mask.")
-                results[plant_id] = {"size_traits": {}, "morphology_traits": {}, "images": {}}
-                continue
+            # if img is None or mask is None:
+            #     print(f"⚠ Skipping {plant_id}: invalid composite/mask.")
+            #     results[plant_id] = {"size_traits": {}, "morphology_traits": {}, "images": {}}
+            #     continue
 
             with contextlib.redirect_stdout(FilteredStream(sys.stdout)), \
                  contextlib.redirect_stderr(FilteredStream(sys.stderr)):
@@ -197,7 +202,10 @@ def create_morphology_outputs(refined_plants: dict):
                 segmented_id_img = None
                 if leaf_obj:
                     segmented_id_img, _ = pcv.morphology.segment_id(pruned_skel, leaf_obj, mask)
-
+                # Downsize parameters to make annotations more readable 
+                pcv.params.text_size = 2
+                pcv.params.text_thickness = 3
+                pcv.params.line_thickness = 10
                 path_lengths_img = (pcv.morphology.segment_path_length(segmented_id_img, leaf_obj)
                                     if segmented_id_img is not None else None)
                 euclidean_lengths_img = (pcv.morphology.segment_euclidean_length(segmented_id_img, leaf_obj)

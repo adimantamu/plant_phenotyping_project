@@ -308,11 +308,11 @@ def process_plant_image(bucket, key):
     # texture_features = compute_texture_features(flats)
     # save_json_to_s3(texture_features, bucket, f"{prefix}/texture/texture_features.json")
 
-    # 6) Morphology (new) — build refined_plants and run (commented out for timeline images script)
-    # print("▶ Extracting morphology features")
-    # # We’ll use the single plant_id as the key in refined_plants
-    # # Pull composite/mask from the (only) flats entry:
-    # # NOTE: if you ever expand to multiple entries, extend this.
+    #6) Morphology (new) — build refined_plants and run (commented out for timeline images script)
+    print("▶ Extracting morphology features")
+    # We’ll use the single plant_id as the key in refined_plants
+    # Pull composite/mask from the (only) flats entry:
+    # NOTE: if you ever expand to multiple entries, extend this.
     # any_pdata = next(iter(flats.values()))
     # if "composite" in any_pdata and "mask" in any_pdata:
     #     refined_plants = {
@@ -327,26 +327,26 @@ def process_plant_image(bucket, key):
 
     # morph_results = {}
     # if refined_plants:
-    #     morph_results = create_morphology_outputs(refined_plants)
+    morph_results = create_morphology_outputs(flats)
 
-    #     # Save traits + images to S3
-    #     for pid, mr in morph_results.items():
-    #         # traits JSON
-    #         save_json_to_s3(
-    #             {
-    #                 "size_traits": mr.get("size_traits", {}),
-    #                 "morphology_traits": mr.get("morphology_traits", {})
-    #             },
-    #             bucket, f"{prefix}/morphology/{pid}_traits.json"
-    #         )
-    #         # images
-    #         _ = save_morph_images_to_s3(mr.get("images", {}), bucket, prefix)
+    # Save traits + images to S3
+    for pid, mr in morph_results.items():
+        # traits JSON
+        save_json_to_s3(
+            {
+                "size_traits": mr.get("size_traits", {}),
+                "morphology_traits": mr.get("morphology_traits", {})
+            },
+            bucket, f"{prefix}/morphology/{pid}_traits.json"
+        )
+        # images
+        _ = save_morph_images_to_s3(mr.get("images", {}), bucket, prefix)
 
-    #     # CSV across all (here: single plant)
-    #     try:
-    #         save_morph_csv(morph_results, bucket, f"{prefix}/morphology/morphology.csv")
-    #     except Exception as e:
-    #         print(f"[WARN] Could not save morphology.csv: {e}")
+    # CSV across all (here: single plant)
+    try:
+        save_morph_csv(morph_results, bucket, f"{prefix}/morphology/morphology.csv")
+    except Exception as e:
+        print(f"[WARN] Could not save morphology.csv: {e}")
 
     print("→ Done.")
     return {
