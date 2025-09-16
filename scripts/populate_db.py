@@ -350,7 +350,7 @@ for idx, row in df.iterrows():
                     q75=float(stats['q75']),
                     min=float(stats['min']),
                     max=float(stats['max']),
-                    index_image_key=f"{S3_BASE_URL}/results/{species_name}_results/{plant_id}/{date_str}/vegetation_indices/{index_name}.png"
+                    index_image_key=f"{S3_BASE_URL}/results/{species_name}_results/timeline_images/{plant_id}/{date_str}/vegetation_indices/{index_name}.png"
                 )
                 session.merge(veg_timeline)
                 added_veg_timeline += 1
@@ -373,51 +373,58 @@ for idx, row in df.iterrows():
                         q75=float(stats['q75']),
                         min=float(stats['min']),
                         max=float(stats['max']),
-                        texture_image_key=f"{S3_BASE_URL}/results/{species_name}_results/{plant_id}/{date_str}/texture/{band_name}/{texture_type}.png"
+                        texture_image_key=f"{S3_BASE_URL}/results/{species_name}_results/timeline_images/{plant_id}/{date_str}/texture/{band_name}/{texture_type}.png"
                     )
                     session.merge(texture_timeline)
                     added_tex_timeline += 1
                 else:
                     print(f"Warning: Missing required stats for {band_name}_{texture_type} in row {idx}")
         
-        # Populate MorphologyTimeline if morphology data is available
-        if morphology_features and all(key in morphology_features for key in [
-            'size_area', 'size_convex_hull_area', 'size_solidity', 'size_perimeter',
-            'size_width', 'size_height', 'size_longest_path', 'size_center_of_mass',
-            'size_convex_hull_vertices', 'size_ellipse_center', 'size_ellipse_major_axis',
-            'size_ellipse_minor_axis', 'size_ellipse_angle', 'size_ellipse_eccentricity',
-            'size_num_leaves', 'size_num_branches', 'morph_branch_pts', 'morph_tips',
-            'morph_segment_path_length', 'morph_segment_eu_length', 'morph_segment_curvature',
-            'morph_segment_angle', 'morph_segment_tangent_angle', 'morph_segment_insertion_angle'
-        ]):
+        # Populate MorphologyTimeline with partial data allowed; default missing values
+        if morphology_features:
+            def get_num(key, default=0.0):
+                try:
+                    return float(morphology_features.get(key, default))
+                except Exception:
+                    return float(default)
+
+            def get_int(key, default=0):
+                try:
+                    return int(morphology_features.get(key, default))
+                except Exception:
+                    return int(default)
+
+            def get_obj(key, default):
+                return morphology_features.get(key, default)
+
             morph_timeline = MorphologyTimeline(
                 plant_id=f"{species_name}_{plant_id}",
                 date_captured=date_captured,
-                size_area=float(morphology_features['size_area']),
-                size_convex_hull_area=float(morphology_features['size_convex_hull_area']),
-                size_solidity=float(morphology_features['size_solidity']),
-                size_perimeter=float(morphology_features['size_perimeter']),
-                size_width=float(morphology_features['size_width']),
-                size_height=float(morphology_features['size_height']),
-                size_longest_path=float(morphology_features['size_longest_path']),
-                size_center_of_mass=morphology_features['size_center_of_mass'],
-                size_convex_hull_vertices=morphology_features['size_convex_hull_vertices'],
-                size_ellipse_center=morphology_features['size_ellipse_center'],
-                size_ellipse_major_axis=float(morphology_features['size_ellipse_major_axis']),
-                size_ellipse_minor_axis=float(morphology_features['size_ellipse_minor_axis']),
-                size_ellipse_angle=float(morphology_features['size_ellipse_angle']),
-                size_ellipse_eccentricity=float(morphology_features['size_ellipse_eccentricity']),
-                size_num_leaves=int(morphology_features['size_num_leaves']),
-                size_num_branches=int(morphology_features['size_num_branches']),
-                morph_branch_pts=morphology_features['morph_branch_pts'],
-                morph_tips=morphology_features['morph_tips'],
-                morph_segment_path_length=morphology_features['morph_segment_path_length'],
-                morph_segment_eu_length=morphology_features['morph_segment_eu_length'],
-                morph_segment_curvature=morphology_features['morph_segment_curvature'],
-                morph_segment_angle=morphology_features['morph_segment_angle'],
-                morph_segment_tangent_angle=morphology_features['morph_segment_tangent_angle'],
-                morph_segment_insertion_angle=morphology_features['morph_segment_insertion_angle'],
-                morphology_image_key=f"{S3_BASE_URL}/results/{species_name}_results/timeline_images/{plant_id}/{date_str}/morphology/"
+                size_area=get_num('size_area'),
+                size_convex_hull_area=get_num('size_convex_hull_area'),
+                size_solidity=get_num('size_solidity'),
+                size_perimeter=get_num('size_perimeter'),
+                size_width=get_num('size_width'),
+                size_height=get_num('size_height'),
+                size_longest_path=get_num('size_longest_path'),
+                size_center_of_mass=get_obj('size_center_of_mass', {"x": 0.0, "y": 0.0}),
+                size_convex_hull_vertices=get_obj('size_convex_hull_vertices', []),
+                size_ellipse_center=get_obj('size_ellipse_center', {"x": 0.0, "y": 0.0}),
+                size_ellipse_major_axis=get_num('size_ellipse_major_axis'),
+                size_ellipse_minor_axis=get_num('size_ellipse_minor_axis'),
+                size_ellipse_angle=get_num('size_ellipse_angle'),
+                size_ellipse_eccentricity=get_num('size_ellipse_eccentricity'),
+                size_num_leaves=get_int('size_num_leaves'),
+                size_num_branches=get_int('size_num_branches'),
+                morph_branch_pts=get_obj('morph_branch_pts', []),
+                morph_tips=get_obj('morph_tips', []),
+                morph_segment_path_length=get_obj('morph_segment_path_length', []),
+                morph_segment_eu_length=get_obj('morph_segment_eu_length', []),
+                morph_segment_curvature=get_obj('morph_segment_curvature', []),
+                morph_segment_angle=get_obj('morph_segment_angle', []),
+                morph_segment_tangent_angle=get_obj('morph_segment_tangent_angle', []),
+                morph_segment_insertion_angle=get_obj('morph_segment_insertion_angle', []),
+                morphology_image_key=f"{S3_BASE_URL}/results/{species_name}_results/timeline_images/{plant_id}/{date_str}/morphology/images/"
             )
             session.merge(morph_timeline)
             added_morph_timeline += 1

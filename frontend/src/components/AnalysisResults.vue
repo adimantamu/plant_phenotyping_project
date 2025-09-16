@@ -132,10 +132,6 @@
                       @error="handleImageError($event, img.key)"
                       @load="img.loaded = true"
                     />
-                    <div v-if="!img.loaded" class="image-loading">
-                      <div class="loading-spinner"></div>
-                      <p>Loading...</p>
-                    </div>
                   </div>
                 </div>
               </div>
@@ -539,26 +535,15 @@ export default {
     },
     
     morphologicalImages() {
-      if (!this.results || !this.plantId || !this.analysisDate) {
-        console.log('morphologicalImages: missing required data');
+      if (!this.results || !this.results.morphologyImages) {
+        console.log('morphologicalImages_DB: no results or morphologyImages');
         return [];
       }
       
-      // Get the species name from props
-      const speciesName = this.species;
-      const plantId = this.getDisplayText(this.plantId);
-      const dateStr = this.getDisplayText(this.analysisDate);
-      
-      if (!speciesName || !plantId || !dateStr) {
-        console.log('morphologicalImages: missing species, plantId, or date');
-        return [];
-      }
-      
-      // Construct the S3 base path for morphological images
-      const s3BaseUrl = process.env.VUE_APP_S3_BASE_URL || 'https://your-s3-bucket.s3.amazonaws.com';
-      const basePath = `${s3BaseUrl}/results/${speciesName}_results/timeline_images/${plantId}/morphology/${dateStr}`;
-      
-      // Define the expected morphological image types based on morphology.py output
+      console.log('morphologicalImages computed - results:', this.results);
+      const backendMap = this.results.morphologyImages || {};
+
+      // Define the expected morphological image types (fixed order/labels)
       const morphologicalImageTypes = [
         'skeleton',
         'branch_pts', 
@@ -579,18 +564,24 @@ export default {
         'pruned_10'
       ];
       
-      // Create image objects for each expected type
-      const images = morphologicalImageTypes.map(type => ({
-        label: type.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
-        key: type,
-        url: `${basePath}/${type}.png`,
-        loaded: false
-      }));
+      // Build only images that the backend actually provided
+      const dbImages = morphologicalImageTypes
+        .filter(type => backendMap[type])
+        .map(type => ({
+          label: type.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+          key: type,
+          url: backendMap[type],
+          loaded: false
+        }));
       
-      console.log(`morphologicalImages: generated ${images.length} image URLs for ${plantId} on ${dateStr}`);
-      console.log(`morphologicalImages: base path: ${basePath}`);
-      
-      return images;
+      console.log(`morphologicalImages_DB: found ${dbImages.length} morphology images`);
+      if (dbImages.length > 0) {
+        console.log('morphologicalImages_DB: sample found:', dbImages.slice(0, 5).map(img => img.label));
+      } else {
+        console.log('morphologicalImages_DB: no morphology images found');
+        console.log('morphologicalImages_DB: available keys:', Object.keys(backendMap));
+      }
+      return dbImages;
     },
     
     vegetationIndicesImages() {

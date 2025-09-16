@@ -6,17 +6,6 @@
           <h2>Plant Timeline Analysis</h2>
           <p>{{ plantId.label }} - {{ species }}</p>
         </div>
-        <div class="header-buttons">
-          <button 
-            v-if="hasImages" 
-            @click="toggleImages" 
-            class="images-btn"
-            :class="{ 'active': showImages }"
-            title="Toggle images display"
-          >
-            📷
-          </button>
-        </div>
       </div>
     </div>
 
@@ -249,7 +238,7 @@
 
 <script>
 import Chart from 'chart.js/auto';
-import { getVegetationTimeline, getTextureTimeline, getPlantDates } from '@/api.js';
+import { getVegetationTimeline, getTextureTimeline, getMorphologyTimeline, getPlantDates } from '@/api.js';
 
 export default {
   name: 'PlantTimeline',
@@ -274,11 +263,12 @@ export default {
       loading: false,
       vegetationData: null,
       textureData: null,
+      morphologyData: null,
       plantDates: [],
       isLoadingTimeline: false,
       selectedFeatureType: 'vegetation',
-      selectedFeature: 'NDVI',
-      selectedTextureBand: 'color',
+      selectedFeature: '',
+      selectedTextureBand: '',
       selectedTextureType: '',
       showMean: true,
       showMedian: true,
@@ -441,43 +431,73 @@ export default {
     },
 
     hasDataLoaded() {
-      return this.vegetationData || this.textureData;
+      return this.vegetationData || this.textureData || this.morphologyData;
     }
   },
   
   watch: {
-    vegetationData: {
-      handler(newData) {
-        console.log('PlantTimeline: vegetationData changed:', newData);
-        if (newData) {
-          this.initializeDates();
-          
-          // Update chart if it exists
-            this.$nextTick(() => {
-            if (this.chart) {
-              this.updateChart();
-            }
-          });
-        }
-      },
-      immediate: true
-    },
+    // Temporarily disable data watchers to test if they're causing the issue
+    // vegetationData: {
+    //   handler(newData) {
+    //     console.log('PlantTimeline: vegetationData changed:', newData);
+    //     if (newData) {
+    //       this.initializeDates();
+    //       this.$nextTick(() => {
+    //         if (this.chart) {
+    //           this.updateChart();
+    //         }
+    //       });
+    //     }
+    //   },
+    //   immediate: true
+    // },
     
-    textureData: {
-      handler(newData) {
-        console.log('PlantTimeline: textureData changed:', newData);
-        if (newData) {
-          this.initializeDates();
-          
-          // Update chart if it exists
-          this.$nextTick(() => {
-            if (this.chart) {
-            this.updateChart();
-          }
+    // textureData: {
+    //   handler(newData) {
+    //     console.log('PlantTimeline: textureData changed:', newData);
+    //     if (newData) {
+    //       this.initializeDates();
+    //       this.$nextTick(() => {
+    //         if (this.chart) {
+    //           this.updateChart();
+    //         }
+    //       });
+    //     }
+    //   },
+    //   immediate: true
+    // },
+    
+    // morphologyData: {
+    //   handler(newData) {
+    //     console.log('PlantTimeline: morphologyData changed:', newData);
+    //     if (newData) {
+    //       this.initializeDates();
+    //       this.$nextTick(() => {
+    //         if (this.chart) {
+    //           this.updateChart();
+    //         }
+    //       });
+    //     }
+    //   },
+    //   immediate: true
+    // },
+    
+    selectedFeatureType: {
+      handler(newType) {
+        console.log('PlantTimeline: selectedFeatureType changed to:', newType);
+        // Auto-load data when switching to morphology tab
+        if (newType === 'morphology' && this.selectedFeature) {
+          console.log('Auto-loading morphology data...');
+          this.loadTimelineData().then(() => {
+            this.$nextTick(() => {
+              if (!this.chart) {
+                this.initializeChart();
+              }
+              this.updateChart();
+            });
           });
         }
-      },
-      immediate: true
+      }
     }
   },
   
@@ -555,6 +575,14 @@ export default {
           console.log('Processed texture data:', this.textureData);
         }
         
+        // Load morphology data for the selected feature
+        if (this.selectedFeatureType === 'morphology' && this.selectedFeature) {
+          console.log('Loading morphology data for feature:', this.selectedFeature);
+          const morphResponse = await getMorphologyTimeline(this.species, this.actualPlantId, this.selectedFeature);
+          this.morphologyData = morphResponse.timeline || [];
+          console.log('Morphology data loaded:', morphResponse);
+        }
+        
         console.log('Timeline data loading completed');
         
       } catch (error) {
@@ -562,6 +590,7 @@ export default {
         // Clear data on error
         this.vegetationData = null;
         this.textureData = null;
+        this.morphologyData = null;
       } finally {
         this.isLoadingTimeline = false;
         console.log('Loading state reset');
@@ -572,7 +601,7 @@ export default {
     initializeChart() {
       if (!this.$refs.timelineChart) {
         console.warn('Canvas element not found, chart initialization skipped');
-        return;
+        return false;
       }
       
       // Destroy existing chart if it exists
@@ -795,6 +824,9 @@ export default {
           }
         });
       });
+      
+      console.log('Chart initialized successfully');
+      return true;
     },
     
     initializeDates() {
@@ -814,7 +846,7 @@ export default {
     
     onTextureBandChange() {
       console.log('Texture band changed to:', this.selectedTextureBand);
-      this.updateTextureFeatures();
+      
       // Clear texture data when band changes
       this.textureData = null;
       // Clear the chart if it exists
@@ -823,6 +855,7 @@ export default {
         this.chart.data.datasets = [];
         this.chart.update();
       }
+      this.updateTextureFeatures();
     },
     
     updateTextureFeatures() {
@@ -852,6 +885,7 @@ export default {
       // Clear existing data when feature type changes
       this.vegetationData = null;
       this.textureData = null;
+      this.morphologyData = null;
       // Clear the chart if it exists
       if (this.chart) {
         this.chart.data.labels = [];
@@ -872,15 +906,19 @@ export default {
       if (this.selectedFeatureType === 'vegetation' && this.selectedFeature) {
         console.log('Loading vegetation data...');
         await this.loadTimelineData();
+        console.log('Vegetation data after loading:', this.vegetationData);
+        this.initializeDates();
         this.$nextTick(() => {
           if (!this.chart) {
             this.initializeChart();
           }
-      this.updateChart();
+          this.updateChart();
         });
       } else if (this.selectedFeatureType === 'texture' && this.selectedTextureBand && this.selectedTextureType) {
         console.log('Loading texture data...');
         await this.loadTimelineData();
+        console.log('Texture data after loading:', this.textureData);
+        this.initializeDates();
         this.$nextTick(() => {
           if (!this.chart) {
             this.initializeChart();
@@ -888,8 +926,16 @@ export default {
           this.updateChart();
         });
       } else if (this.selectedFeatureType === 'morphology' && this.selectedFeature) {
-        // For morphology, we'll need to implement the API call
-        console.log('Morphology feature selected:', this.selectedFeature);
+        console.log('Loading morphology data...');
+        await this.loadTimelineData();
+        console.log('Morphology data after loading:', this.morphologyData);
+        this.initializeDates();
+        this.$nextTick(() => {
+          if (!this.chart) {
+            this.initializeChart();
+          }
+          this.updateChart();
+        });
       } else {
         console.log('Incomplete selection - not loading data');
       }
@@ -903,13 +949,22 @@ export default {
       
       this.loading = true;
       console.log('Updating chart...');
+      console.log('Current state:', {
+        selectedFeatureType: this.selectedFeatureType,
+        selectedFeature: this.selectedFeature,
+        selectedTextureBand: this.selectedTextureBand,
+        selectedTextureType: this.selectedTextureType,
+        vegetationData: this.vegetationData,
+        textureData: this.textureData,
+        morphologyData: this.morphologyData
+      });
       
       try {
         const data = this.getChartData();
         console.log('Chart data:', data);
         
         if (data.labels.length === 0) {
-          console.warn('No data to display in chart');
+          console.warn('No data to display in chart - returning empty data');
           // Clear the chart
           this.chart.data.labels = [];
           this.chart.data.datasets = [];
@@ -924,7 +979,7 @@ export default {
         this.chart.options.plugins.title.text = this.getChartTitle();
         
         this.chart.update('active');
-        console.log('Chart updated successfully');
+        console.log('Chart updated successfully with', data.labels.length, 'data points');
       } catch (error) {
         console.error('Error updating chart:', error);
       } finally {
@@ -968,6 +1023,19 @@ export default {
           this.isDateInRange(t.date)
         );
         console.log('Filtered texture timeline data:', timelineData);
+      } else if (this.selectedFeatureType === 'morphology') {
+        if (!this.selectedFeature || !this.morphologyData) {
+          console.log('No morphology data or feature selected:', {
+            selectedFeature: this.selectedFeature,
+            morphologyData: this.morphologyData
+          });
+          return { labels: [], datasets: [] };
+        }
+        console.log('Raw morphology data before filtering:', this.morphologyData);
+        timelineData = this.morphologyData.filter(m => 
+          this.isDateInRange(m.date)
+        );
+        console.log('Filtered morphology timeline data:', timelineData);
       }
       
       // Sort by date
@@ -1279,7 +1347,7 @@ export default {
 
 .chart-container {
   flex: 1;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.33);
   border-radius: 12px;
   padding: 20px;
   box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);

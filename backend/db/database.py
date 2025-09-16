@@ -19,7 +19,7 @@ from models import Base
 # It's BEST PRACTICE to use environment variables for these sensitive details
 SQLALCHEMY_DATABASE_URL = os.environ.get(
     "DB_DEV_CONNECTION_STRING",
-    "mysql+pymysql://dev_user:dev_password@mysql_app_dev:3306/plant_dev_db"
+    "mysql+pymysql://dev_user:dev_password@localhost:3306/plant_dev_db"
 )
 
 # Note: MySQL DateTime columns don't store timezone info

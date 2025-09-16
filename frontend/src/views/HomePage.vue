@@ -406,7 +406,7 @@ html {
   backdrop-filter: blur(10px);
   display: flex;
   position: fixed;
-  left: 650px;
+  left: 700px;
   bottom: 425px;
 }
 

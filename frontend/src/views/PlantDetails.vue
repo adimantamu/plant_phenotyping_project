@@ -415,30 +415,30 @@ export default {
       }
     },
 
-    async fetchDatabaseData(species, plantId, date) {
-  this.isAnalyzing = true;
-  this.analysisProgress = 0;
-  this.analysisFailed = false;
-  console.log('fetchDatabaseData: started for', species, plantId, date);
-  
-  const result = await getDatabaseData(species, plantId, date);
-  
-  // ADD THESE DEBUG LINES
-  console.log('=== DEBUG: Full API Response ===');
-  console.log('Result object:', result);
-  console.log('Result keys:', Object.keys(result || {}));
-  console.log('Morphology table:', result?.morphologyFeaturesTable);
-  console.log('Morphology table length:', result?.morphologyFeaturesTable?.length);
-  console.log('Morphology table type:', typeof result?.morphologyFeaturesTable);
-  console.log('=== END DEBUG ===');
-  
-  if (result){
-    this.results = result;
-    this.analysisProgress = 100;
-    this.isAnalyzing = false;
+  async fetchDatabaseData(species, plantId, date) {
+    this.isAnalyzing = true;
+    this.analysisProgress = 0;
     this.analysisFailed = false;
-    console.log('fetchDatabaseData: Analysis succeeded, results fetched from DATABASE.');
-  }
+    console.log('fetchDatabaseData: started for', species, plantId, date);
+    
+    const result = await getDatabaseData(species, plantId, date);
+    
+    // ADD THESE DEBUG LINES
+    console.log('=== DEBUG: Full API Response ===');
+    console.log('Result object:', result);
+    console.log('Result keys:', Object.keys(result || {}));
+    console.log('Morphology table:', result?.morphologyFeaturesTable);
+    console.log('Morphology table length:', result?.morphologyFeaturesTable?.length);
+    console.log('Morphology table type:', typeof result?.morphologyFeaturesTable);
+    console.log('=== END DEBUG ===');
+    
+    if (result){
+      this.results = result;
+      this.analysisProgress = 100;
+      this.isAnalyzing = false;
+      this.analysisFailed = false;
+      console.log('fetchDatabaseData: Analysis succeeded, results fetched from DATABASE.');
+    }
 },
 
     async fetchResults(species, plantId, date) {

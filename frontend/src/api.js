@@ -29,6 +29,12 @@ export async function getTextureTimeline(species, plantId, bandName, textureType
   return res.data;
 }
 
+export async function getMorphologyTimeline(species, plantId, feature) {
+  const url = `${API_BASE}/plant-timeline/${species}/${plantId}/morphology/${feature}`;
+  const res = await axios.get(url);
+  return res.data;
+}
+
 export async function getDatabaseData(species, plantId, date) {
   const url = `${API_BASE}/plant-database-data/${species}/${plantId}?date=${date}`;
   const res = await axios.get(url);

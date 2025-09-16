@@ -206,6 +206,8 @@ def get_plant_database_data(species: str, plant_id: str, date: str):
         
         # Get morphology features table data
         morphologyTable = []
+        morphologyImagesBase = None
+        morphologyImages = {}
         if morphology_data:
             # Size-related features
             morphologyTable.extend([
@@ -236,6 +238,55 @@ def get_plant_database_data(species: str, plant_id: str, date: str):
                 {'feature': 'Average Segment Tangent Angle', 'value': sum(morphology_data.morph_segment_tangent_angle) / len(morphology_data.morph_segment_tangent_angle) if morphology_data.morph_segment_tangent_angle else 0, 'unit': 'degrees'},
                 {'feature': 'Average Segment Insertion Angle', 'value': sum(morphology_data.morph_segment_insertion_angle) / len(morphology_data.morph_segment_insertion_angle) if morphology_data.morph_segment_insertion_angle else 0, 'unit': 'degrees'}
             ])
+            # Morphology images base and typed image URLs
+            morphologyImagesBase = f"https://plant-analysis-data.s3.us-east-2.amazonaws.com/results/{species}_results/timeline_images/{plant_id}/{date}/morphology/images/" 
+            expected_types = [
+                'skeleton',
+                'branch_pts',
+                'tip_pts',
+                'segmented_id',
+                'path_lengths',
+                'euclidean_lengths',
+                'curvature',
+                'angles',
+                'tangent_angles',
+                'insertion_angles',
+                'size_analysis',
+                'filled_segments',
+                'pruned_200',
+                'pruned_100',
+                'pruned_50',
+                'pruned_30',
+                'pruned_10'
+            ]
+            for t in expected_types:
+                morphologyImages[t] = f"{morphologyImagesBase}{t}.png"
+        else:
+            # Fallback: no DB row. List S3 to build morphologyImages so UI can still render
+            try:
+                s3 = boto3.client('s3', region_name='us-east-2')
+                bucket = "plant-analysis-data"
+                prefix = f"results/{species}_results/timeline_images/{plant_id}/{date}/morphology/images/"
+                paginator = s3.get_paginator('list_objects_v2')
+                page_iterator = paginator.paginate(Bucket=bucket, Prefix=prefix)
+                files = []
+                for page in page_iterator:
+                    if 'Contents' in page:
+                        files.extend([obj['Key'] for obj in page['Contents'] if obj['Key'].endswith('.png')])
+                if files:
+                    morphologyImagesBase = f"https://{bucket}.s3.us-east-2.amazonaws.com/{prefix}"
+                    # Expected names without extension
+                    expected_types = [
+                        'skeleton','branch_pts','tip_pts','segmented_id','path_lengths','euclidean_lengths',
+                        'curvature','angles','tangent_angles','insertion_angles','size_analysis','filled_segments',
+                        'pruned_200','pruned_100','pruned_50','pruned_30','pruned_10'
+                    ]
+                    available = {f.split('/')[-1].replace('.png',''): f for f in files}
+                    for t in expected_types:
+                        if t in available:
+                            morphologyImages[t] = f"https://{bucket}.s3.us-east-2.amazonaws.com/{available[t]}"
+            except Exception as s3e:
+                print(f"S3 fallback for morphology images failed: {s3e}")
         
         result = {
             "mainImages": mainImages,
@@ -243,7 +294,9 @@ def get_plant_database_data(species: str, plant_id: str, date: str):
             "vegetationIndicesImages": vegImages,
             "vegetationIndicesTable": vegTable,
             "textureFeaturesTable": textureTable,
-            "morphologyFeaturesTable": morphologyTable
+            "morphologyFeaturesTable": morphologyTable,
+            "morphologyImagesBase": morphologyImagesBase,
+            "morphologyImages": morphologyImages
         }
         
         print(f"Returning morphology table with {len(morphologyTable)} items")
@@ -377,6 +430,87 @@ def get_texture_timeline(species: str, plant_id: str, band_name: str, texture_ty
     except Exception as e:
         print(f"Error getting texture timeline: {e}")
         raise HTTPException(status_code=500, detail=f"Error retrieving texture timeline: {str(e)}")
+
+@router.get("/plant-timeline/{species}/{plant_id}/morphology/{feature}")
+def get_morphology_timeline(species: str, plant_id: str, feature: str):
+    """
+    Get timeline data for a specific morphology feature.
+    Supported features: size_area, size_convex_hull_area, size_solidity, size_perimeter, size_width, size_height,
+    size_longest_path, size_center_of_mass, size_convex_hull_vertices, size_ellipse_center, size_ellipse_major_axis,
+    size_ellipse_minor_axis, size_ellipse_angle, size_ellipse_eccentricity, size_num_leaves, size_num_branches
+    """
+    try:
+        db = next(get_db())
+
+        # Map requested feature to MorphologyTimeline field or derived value
+        def extract_value(m: MorphologyTimeline) -> float:
+            if feature == "size_area":
+                return m.size_area
+            if feature == "size_convex_hull_area":
+                return m.size_convex_hull_area
+            if feature == "size_solidity":
+                return m.size_solidity
+            if feature == "size_perimeter":
+                return m.size_perimeter
+            if feature == "size_width":
+                return m.size_width
+            if feature == "size_height":
+                return m.size_height
+            if feature == "size_longest_path":
+                return m.size_longest_path
+            if feature == "size_center_of_mass":
+                # Use X coordinate by default for scalar timeline
+                return float(m.size_center_of_mass.get("x", 0)) if isinstance(m.size_center_of_mass, dict) else 0.0
+            if feature == "size_convex_hull_vertices":
+                return float(len(m.size_convex_hull_vertices)) if isinstance(m.size_convex_hull_vertices, list) else 0.0
+            if feature == "size_ellipse_center":
+                # Use X coordinate by default for scalar timeline
+                return float(m.size_ellipse_center.get("x", 0)) if isinstance(m.size_ellipse_center, dict) else 0.0
+            if feature == "size_ellipse_major_axis":
+                return m.size_ellipse_major_axis
+            if feature == "size_ellipse_minor_axis":
+                return m.size_ellipse_minor_axis
+            if feature == "size_ellipse_angle":
+                return m.size_ellipse_angle
+            if feature == "size_ellipse_eccentricity":
+                return m.size_ellipse_eccentricity
+            if feature == "size_num_leaves":
+                return float(m.size_num_leaves)
+            if feature == "size_num_branches":
+                return float(m.size_num_branches)
+            raise HTTPException(status_code=400, detail=f"Unsupported morphology feature: {feature}")
+
+        timeline_data = db.query(MorphologyTimeline).filter(
+            MorphologyTimeline.plant_id == f"{species}_{plant_id}"
+        ).order_by(MorphologyTimeline.date_captured).all()
+
+        # Build uniform response with 'mean'/'median' populated by the value for chart compatibility
+        result_timeline = []
+        for m in timeline_data:
+            val = extract_value(m)
+            result_timeline.append({
+                "date": str(m.date_captured),
+                "mean": val,
+                "median": val,
+                "std": 0,
+                "q25": val,
+                "q75": val,
+                "min": val,
+                "max": val,
+                "image_key": f"https://plant-analysis-data.s3.us-east-2.amazonaws.com/results/{species}_results/timeline_images/{plant_id}/{m.date_captured}/morphology/images/"
+            })
+
+        return {
+            "plant_id": f"{species}_{plant_id}",
+            "feature": feature,
+            "timeline": result_timeline
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error getting morphology timeline: {e}")
+        raise HTTPException(status_code=500, detail=f"Error retrieving morphology timeline: {str(e)}")
 
 @router.get("/plant-dates/{species}/{plant_id}")
 def get_plant_dates(species: str, plant_id: str):
