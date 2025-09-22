@@ -327,7 +327,7 @@ for idx, row in df.iterrows():
             id=processed_id,
             name=None,
             plant_id=f"{species_name}_{plant_id}",
-            image_key=f"{S3_BASE_URL}/results/{species_name}_results/{plant_id}/{date_str}",
+            image_key=f"{S3_BASE_URL}/results/{species_name}_results/timeline_images/{plant_id}/{date_str}",
             date_captured=date_captured,
             vegetation_features=veg_features,  # This will be saved as JSON
             morphology_features=morphology_features,

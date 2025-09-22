@@ -25,7 +25,7 @@ router = APIRouter()
 
 S3_BUCKET = "plant-analysis-data"  
 S3_IMAGE_PATH_TEMPLATE = "{species}_dataset/{date}/{plant_id}/{plant_id}_frame8.tif" 
-S3_RESULTS_PATH = "results/{species}_results/{plant_id}/{date}/" 
+S3_RESULTS_PATH = "results/{species}_results/timeline_images/{plant_id}/{date}/" 
 
 @router.post("/analyze-plant/{species}/{plant_id}")
 async def analyze_plant(species: str, plant_id: str, date: str):
@@ -134,12 +134,13 @@ def get_plant_database_data(species: str, plant_id: str, date: str):
         
         base_path = processed_data.image_key
 
-        # Get main images
+        # Get main images using the correct S3 URL format
+        S3_BASE_URL = "https://plant-analysis-data.s3.us-east-2.amazonaws.com"
         mainImages = {
-            'original': f"{base_path}/original.png",
-            'mask': f"{base_path}/mask.png", 
-            'overlay': f"{base_path}/overlay.png",
-            'segmented': f"{base_path}/segmented.png"
+            'original': f"{S3_BASE_URL}/results/{species}_results/timeline_images/{plant_id}/{date}/original.png",
+            'mask': f"{S3_BASE_URL}/results/{species}_results/timeline_images/{plant_id}/{date}/mask.png", 
+            'overlay': f"{S3_BASE_URL}/results/{species}_results/timeline_images/{plant_id}/{date}/overlay.png",
+            'segmented': f"{S3_BASE_URL}/results/{species}_results/timeline_images/{plant_id}/{date}/segmented.png"
         }
         
         # Get texture data from timeline on specific date
@@ -527,11 +528,10 @@ def get_plant_dates(species: str, plant_id: str):
         if not plant:
             raise HTTPException(status_code=404, detail="Plant not found")
         
-        dates = [str(date) for date in plant.dates_captured] if plant.dates_captured else []
-        
         return {
             "plant_id": f"{species}_{plant_id}",
-            "dates": sorted(dates)
+            "dates": sorted(plant.dates_captured)
+        
         }
         
     except Exception as e:

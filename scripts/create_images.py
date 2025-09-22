@@ -92,13 +92,16 @@ class ImageGenerator:
     def _init_database(self):
         """Initialize database connection."""
         try:
-            # Add backend directory to path for imports
-            project_root = os.path.join(os.path.dirname(__file__), '..')
-            sys.path.insert(0, os.path.join(project_root, 'backend'))
-            
-            from db.database import SessionLocal
-            from db.models import Plant
-            from services.db_service import PlantService
+            # Ensure project root is on sys.path so 'backend' package is importable
+            project_root = Path(__file__).resolve().parents[1]
+            project_root_str = str(project_root)
+            if project_root_str not in sys.path:
+                sys.path.insert(0, project_root_str)
+
+            # Import using absolute package paths
+            from backend.db.database import SessionLocal
+            from backend.db.models import Plant
+            from backend.services.db_service import PlantService
             
             self.db_session = SessionLocal()
             self.Plant = Plant
@@ -288,12 +291,12 @@ class ImageGenerator:
                 logger.warning(f"Skipping {plant_name} on {date_str} - frame 8 image not available")
                 return False
             
-            # Import and use pipeline_runner
-            # Add both backend/services (for pipeline_runner) and project root (for src modules)
-            project_root = os.path.join(os.path.dirname(__file__), '..')
-            sys.path.insert(0, os.path.join(project_root, 'backend', 'services'))
-            sys.path.insert(0, project_root)
-            from pipeline_runner import process_plant_image
+            # Import and use pipeline_runner via absolute package path
+            project_root = Path(__file__).resolve().parents[1]
+            project_root_str = str(project_root)
+            if project_root_str not in sys.path:
+                sys.path.insert(0, project_root_str)
+            from backend.services.pipeline_runner import process_plant_image
             
             # Process using pipeline_runner
             logger.info(f"Running pipeline for {plant_name} on {date_str}")

@@ -275,14 +275,14 @@ def process_plant_image(bucket, key):
         except Exception:
             pass
 
-        # bright = cv2.convertScaleAbs(comp, alpha=1.2, beta=15)
-        # overlay = bright.copy()
-        # overlay[mask_full == 255] = (0, 255, 0)
-        # overlay = cv2.addWeighted(bright, 1.0, overlay, 0.5, 0)
-        # save_image_to_s3(bucket, f"{prefix}/overlay.png", overlay)
+        bright = cv2.convertScaleAbs(comp, alpha=1.2, beta=15)
+        overlay = bright.copy()
+        overlay[mask_full == 255] = (0, 255, 0)
+        overlay = cv2.addWeighted(bright, 1.0, overlay, 0.5, 0)
+        save_image_to_s3(bucket, f"{prefix}/overlay.png", overlay)
 
-        # segmented = cv2.bitwise_and(comp, comp, mask=mask_full)
-        # save_image_to_s3(bucket, f"{prefix}/segmented.png", segmented)
+        segmented = cv2.bitwise_and(comp, comp, mask=mask_full)
+        save_image_to_s3(bucket, f"{prefix}/segmented.png", segmented)
 
         # optional: texture visualization per-plant (uses pdata)
         print("▶ Analyzing texture features")

@@ -18,7 +18,7 @@
             <div class="loading-spinner"></div>
             <p>Loading timeline data...</p>
           </div>
-          <div v-else-if="!hasDataLoaded" class="no-data-overlay">
+          <div v-else-if="!hasDataLoaded && !hasLoadedOnce" class="no-data-overlay">
             <p>Select a feature type and specific feature to load data</p>
           </div>
           <canvas v-else ref="timelineChart" width="800" height="400"></canvas>
@@ -266,6 +266,7 @@ export default {
       morphologyData: null,
       plantDates: [],
       isLoadingTimeline: false,
+      hasLoadedOnce: false,
       selectedFeatureType: 'vegetation',
       selectedFeature: '',
       selectedTextureBand: '',
@@ -559,6 +560,7 @@ export default {
           const vegResponse = await getVegetationTimeline(this.species, this.actualPlantId, this.selectedFeature);
           this.vegetationData = vegResponse.timeline || [];
           console.log('Vegetation data loaded:', vegResponse);
+          if (this.vegetationData && this.vegetationData.length > 0) this.hasLoadedOnce = true;
         }
         
         // Load texture data for the selected band and type
@@ -573,6 +575,7 @@ export default {
           console.log('Raw texture response:', textureResponse);
           this.textureData = textureResponse.timeline || textureResponse || [];
           console.log('Processed texture data:', this.textureData);
+          if (this.textureData && this.textureData.length > 0) this.hasLoadedOnce = true;
         }
         
         // Load morphology data for the selected feature
@@ -581,6 +584,7 @@ export default {
           const morphResponse = await getMorphologyTimeline(this.species, this.actualPlantId, this.selectedFeature);
           this.morphologyData = morphResponse.timeline || [];
           console.log('Morphology data loaded:', morphResponse);
+          if (this.morphologyData && this.morphologyData.length > 0) this.hasLoadedOnce = true;
         }
         
         console.log('Timeline data loading completed');
@@ -849,12 +853,6 @@ export default {
       
       // Clear texture data when band changes
       this.textureData = null;
-      // Clear the chart if it exists
-      if (this.chart) {
-        this.chart.data.labels = [];
-        this.chart.data.datasets = [];
-        this.chart.update();
-      }
       this.updateTextureFeatures();
     },
     
@@ -886,12 +884,6 @@ export default {
       this.vegetationData = null;
       this.textureData = null;
       this.morphologyData = null;
-      // Clear the chart if it exists
-      if (this.chart) {
-        this.chart.data.labels = [];
-        this.chart.data.datasets = [];
-        this.chart.update();
-      }
     },
     
     async onFeatureChange() {
@@ -965,10 +957,7 @@ export default {
         
         if (data.labels.length === 0) {
           console.warn('No data to display in chart - returning empty data');
-          // Clear the chart
-          this.chart.data.labels = [];
-          this.chart.data.datasets = [];
-          this.chart.update();
+          // Keep the current chart rendered; do not clear to avoid blanking during transitions
           return;
         }
         
