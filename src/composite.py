@@ -21,8 +21,10 @@ def process_raw_image(pil_img):
     #red_edge = stack[:, :, 2]
     #nir = stack[:, :, 3]
     green, red, red_edge, nir = np.split(stack, 4, axis=-1)
-    # build pseudo-RGB as (nir, red_edge, red)
-    comp = np.concatenate([nir, red_edge, red], axis=-1)
+    # build composite using bands: Red, Red-Edge, Green
+    # Note: OpenCV expects BGR ordering when saving/displaying.
+    # To achieve displayed RGB = (red, red_edge, green), we arrange BGR = (green, red_edge, red).
+    comp = np.concatenate([green, red_edge, red], axis=-1)
     return convert_to_uint8(comp), {"green": green, "red": red, "red_edge": red_edge, "nir": nir}
 
 # def create_composites(plants):
