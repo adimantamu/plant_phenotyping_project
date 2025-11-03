@@ -80,7 +80,7 @@
             />
             <PlantSelectionCard
               title="Abiotic"
-              :plants="[{name:'Rice', disabled: true}, {name: 'Corn', disabled: false}]"
+              :plants="[{name:'Cotton', disabled: false}, {name: 'Corn', disabled: false}]"
               @select-plant="handlePlantSelection"
               :selectedPlant="selectedPlant"
             />
@@ -406,7 +406,7 @@ html {
   backdrop-filter: blur(10px);
   display: flex;
   position: fixed;
-  left: 700px;
+  left: 500px;
   bottom: 425px;
 }
 

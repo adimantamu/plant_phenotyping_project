@@ -173,14 +173,23 @@ def process_plant_image(bucket, key):
     """
     print(f" >>>>>>>>>>>>>>>>>>>>>>>>>>>>> Processing plant image: {key}")
     parts = key.split("/")
+    dataset = parts[0] if len(parts) > 0 else ""
+    crop = dataset.replace('_dataset', '') if dataset else ""
     date = parts[1]
     plant_id = parts[2]
-    frame_str = parts[3].split("_")[-1].replace(".tif", "")
+    # Support filenames like Image_1.tif, plant1_frame8.tif, etc.
+    fname = parts[3]
+    if "Image_" in fname:
+        frame_str = fname.split("Image_")[-1].replace(".tif", "").replace(".tiff", "")
+    else:
+        frame_str = fname.split("_")[-1].replace(".tif", "").replace(".tiff", "")
     date_key = date.replace('-', '_')
     flat_key = f"{date_key}_{plant_id}_{frame_str}"
 
-    # prefix = f"results/{date}/{plant_id}"
-    prefix = f"results/Sorghum_results/timeline_images/{plant_id}/{date}" #This is the prefix for the timeline images SCRIPT
+    # Build dynamic results prefixes based on crop
+    results_root = f"results/{crop}_results"
+    prefix = f"{results_root}/timeline_images/{plant_id}/{date}"
+    summary_prefix = f"{results_root}/{plant_id}/{date}"
 
     # 1) Load
     image = load_single_frame_from_s3(bucket, key)
@@ -194,22 +203,24 @@ def process_plant_image(bucket, key):
         comp = pdata['composite']
         H, W = comp.shape[:2]
 
-        # bbox from S3 (keep their existing path name 'bouningbox/')
-        bbox_bucket = bucket
-        bbox_key = f"bouningbox/{plant_id}.json"
-        s3 = boto3.client('s3')
-        try:
-            bbox_data = s3.get_object(Bucket=bbox_bucket, Key=bbox_key)['Body'].read()
-            jd = json.loads(bbox_data)
-            rect = next((s for s in jd.get('shapes', []) if s.get('shape_type') == 'rectangle'), None)
-            bbox = (
-                int(rect['points'][0][0]),
-                int(rect['points'][0][1]),
-                int(rect['points'][1][0]),
-                int(rect['points'][1][1])
-            ) if rect else None
-        except Exception:
-            bbox = None
+        # For Sorghum, try to use bounding box if available; for Corn/Cotton skip bbox
+        bbox = None
+        if crop.lower() == 'sorghum':
+            bbox_bucket = bucket
+            bbox_key = f"bouningbox/{plant_id}.json"
+            s3 = boto3.client('s3')
+            try:
+                bbox_data = s3.get_object(Bucket=bbox_bucket, Key=bbox_key)['Body'].read()
+                jd = json.loads(bbox_data)
+                rect = next((s for s in jd.get('shapes', []) if s.get('shape_type') == 'rectangle'), None)
+                bbox = (
+                    int(rect['points'][0][0]),
+                    int(rect['points'][0][1]),
+                    int(rect['points'][1][0]),
+                    int(rect['points'][1][1])
+                ) if rect else None
+            except Exception:
+                bbox = None
 
         x1, y1, x2, y2 = bbox if bbox else (0, 0, W, H)
         x1, x2 = max(0, x1), min(W, x2)
@@ -301,12 +312,20 @@ def process_plant_image(bucket, key):
     print("▶ Computing vegetation Images")
     
     flats = compute_veg_indices(flats, bucket, prefix) #Generates vegetation images
-    # veg_features = compute_veg_index_features(flats)
-    # save_json_to_s3(veg_features, bucket, f"{prefix}/vegetation_indices/vegetation_features.json")
+    veg_features = compute_veg_index_features(flats)
+    # Save vegetation features JSON to S3 (summary path only)
+    try:
+        save_json_to_s3(veg_features, bucket, f"{summary_prefix}/vegetation_features.json")
+    except Exception as e:
+        print(f"[WARN] Could not save vegetation_features.json to summary path: {e}")
 
     # 5) Aggregate texture features (over flats) + JSON (commented out for timeline images script)
-    # texture_features = compute_texture_features(flats)
-    # save_json_to_s3(texture_features, bucket, f"{prefix}/texture/texture_features.json")
+    texture_features = compute_texture_features(flats)
+    # Save texture features JSON to S3 (summary path only)
+    try:
+        save_json_to_s3(texture_features, bucket, f"{summary_prefix}/texture_features.json")
+    except Exception as e:
+        print(f"[WARN] Could not save texture_features.json to summary path: {e}")
 
     #6) Morphology (new) — build refined_plants and run (commented out for timeline images script)
     print("▶ Extracting morphology features")
@@ -331,27 +350,28 @@ def process_plant_image(bucket, key):
 
     # Save traits + images to S3
     for pid, mr in morph_results.items():
-        # traits JSON
-        save_json_to_s3(
-            {
-                "size_traits": mr.get("size_traits", {}),
-                "morphology_traits": mr.get("morphology_traits", {})
-            },
-            bucket, f"{prefix}/morphology/{pid}_traits.json"
-        )
+        # traits JSON (store under crop-level summary path only)
+        traits_obj = {
+            "size_traits": mr.get("size_traits", {}),
+            "morphology_traits": mr.get("morphology_traits", {})
+        }
+        save_json_to_s3(traits_obj, bucket, f"{summary_prefix}/morphology_traits.json")
         # images
         _ = save_morph_images_to_s3(mr.get("images", {}), bucket, prefix)
 
-    # CSV across all (here: single plant)
-    try:
-        save_morph_csv(morph_results, bucket, f"{prefix}/morphology/morphology.csv")
-    except Exception as e:
-        print(f"[WARN] Could not save morphology.csv: {e}")
+    # CSV upload removed per requirements
 
     print("→ Done.")
     return {
-        # "vegetation_indices": veg_features,
-        # "texture_features": texture_features,
-        # "morphology": morph_results,
+        "vegetation_features": veg_features,
+        "texture_features": texture_features,
+        "morphology": {pid: {
+            "size_traits": mr.get("size_traits", {}),
+            "morphology_traits": mr.get("morphology_traits", {})
+        } for pid, mr in morph_results.items()},
         "mask_path": f"{prefix}/mask.png",
+        "s3_prefix": prefix,
+        "summary_prefix": summary_prefix,
+        "plant_id": plant_id,
+        "date": date,
     }

@@ -1,7 +1,7 @@
 # db_service.py
 
 import logging
-from datetime import date
+from datetime import date, datetime
 from typing import List, Optional, Dict, Any
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -12,6 +12,20 @@ logger = logging.getLogger(__name__)
 
 class PlantService:
     """Service class for plant-related database operations."""
+    
+    @staticmethod
+    def _serialize_date_value(value: Any) -> str:
+        if isinstance(value, datetime):
+            value = value.date()
+        if isinstance(value, date):
+            return value.isoformat()
+        return str(value)
+
+    @staticmethod
+    def _serialize_date_list(values: Optional[List[Any]]) -> List[str]:
+        if not values:
+            return []
+        return [PlantService._serialize_date_value(value) for value in values]
     
     @staticmethod
     def create_or_update_plant(db: Session, plant_id: str, species: str, capture_date: date) -> Plant:
@@ -34,19 +48,24 @@ class PlantService:
             # Check if plant already exists
             plant = db.query(Plant).filter(Plant.id == plant_id).first()
             
+            capture_date_serialized = PlantService._serialize_date_value(capture_date)
+
             if plant:
                 # Update existing plant - add new date if not already present
-                if capture_date not in plant.dates_captured:
-                    plant.dates_captured.append(capture_date)
-                    logger.info(f"Added date {capture_date} to existing plant {plant_id}")
+                existing_dates = PlantService._serialize_date_list(plant.dates_captured)
+                if capture_date_serialized not in existing_dates:
+                    existing_dates.append(capture_date_serialized)
+                    existing_dates.sort()
+                    logger.info(f"Added date {capture_date_serialized} to existing plant {plant_id}")
+                plant.dates_captured = existing_dates
             else:
                 # Create new plant
                 plant = Plant(
                     id=plant_id,
                     species=species,
-                    dates_captured=[capture_date]
+                    dates_captured=[capture_date_serialized]
                 )
-                db.add(plant)
+                db.merge(plant)
                 logger.info(f"Created new plant {plant_id} for species {species}")
             
             db.commit()
@@ -131,7 +150,7 @@ class ProcessedDataService:
                 texture_features=texture_features
             )
             
-            db.add(processed_data)
+            db.merge(processed_data)
             db.commit()
             
             logger.info(f"Created processed data entry: {processed_data_id}")
@@ -199,7 +218,7 @@ class VegetationIndexService:
                 index_image_key=index_image_key
             )
             
-            db.add(entry)
+            db.merge(entry)
             db.commit()
             
             logger.info(f"Created vegetation index entry: {plant_id}_{date_captured}_{index_type}")
@@ -252,7 +271,7 @@ class TextureService:
                 texture_image_key=texture_image_key
             )
             
-            db.add(entry)
+            db.merge(entry)
             db.commit()
             
             logger.info(f"Created texture entry: {plant_id}_{date_captured}_{band_name}_{texture_type}")
@@ -368,7 +387,7 @@ class MorphologyService:
                 morphology_image_key=morphology_image_key
             )
             
-            db.add(entry)
+            db.merge(entry)
             db.commit()
             
             logger.info(f"Created morphology entry: {plant_id}_{date_captured}")

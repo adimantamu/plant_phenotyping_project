@@ -9,7 +9,7 @@ logging.basicConfig(
     force=True
 )
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Depends
 # from backend.db.session import SessionLocal
 # from backend.db.models import ProcessedImage
 from fastapi.responses import JSONResponse
@@ -20,6 +20,7 @@ import json
 from backend.db.database import get_db
 from backend.db.models import Plant, ProcessedData, VegetationIndexTimeline, TextureTimeline, MorphologyTimeline, VEGETATION_INDICES, TEXTURE_FEATURES
 from backend.services.db_service import PlantService
+from sqlalchemy.orm import Session
 
 router = APIRouter()
 
@@ -110,15 +111,13 @@ def get_plant_results(species: str, plant_id: str, date: str):
 
 
 @router.get("/plant-database-data/{species}/{plant_id}")
-def get_plant_database_data(species: str, plant_id: str, date: str):
+def get_plant_database_data(species: str, plant_id: str, date: str, db: Session = Depends(get_db)):
     """
     Get Actual Data from Database to use in the frontend
 
     TODO: ADD MORPHOLOGY DATA
     """
     try:
-        db = next(get_db())
-        
         # Convert date string to date object
         from datetime import datetime
         date_obj = datetime.strptime(date, "%Y-%m-%d").date()
@@ -309,13 +308,11 @@ def get_plant_database_data(species: str, plant_id: str, date: str):
 
 
 @router.get("/plant-timeline/{species}/{plant_id}/vegetation/{index_type}")
-def get_vegetation_timeline(species: str, plant_id: str, index_type: str):
+def get_vegetation_timeline(species: str, plant_id: str, index_type: str, db: Session = Depends(get_db)):
     """
     Get timeline data for a specific vegetation index.
     """
     try:
-        db = next(get_db())
-        
         timeline_data = db.query(VegetationIndexTimeline).filter(
             VegetationIndexTimeline.plant_id == f"{species}_{plant_id}",
             VegetationIndexTimeline.index_type == index_type
@@ -344,13 +341,11 @@ def get_vegetation_timeline(species: str, plant_id: str, index_type: str):
         raise HTTPException(status_code=500, detail=f"Error retrieving vegetation timeline: {str(e)}")
 
 @router.get("/available-plants")
-def get_available_plants():
+def get_available_plants(db: Session = Depends(get_db)):
     """
     Get all available species and their plants with dates.
     """
     try:
-        db = next(get_db())
-        
         # Helper function to extract plant number for sorting
         def extract_plant_number(plant_id):
             """Extract numeric part from plant ID for sorting"""
@@ -396,13 +391,11 @@ def get_available_plants():
         raise HTTPException(status_code=500, detail=f"Error retrieving available plants: {str(e)}")
 
 @router.get("/plant-timeline/{species}/{plant_id}/texture/{band_name}/{texture_type}")
-def get_texture_timeline(species: str, plant_id: str, band_name: str, texture_type: str):
+def get_texture_timeline(species: str, plant_id: str, band_name: str, texture_type: str, db: Session = Depends(get_db)):
     """
     Get timeline data for a specific texture feature.
     """
     try:
-        db = next(get_db())
-        
         timeline_data = db.query(TextureTimeline).filter(
             TextureTimeline.plant_id == f"{species}_{plant_id}",
             TextureTimeline.band_name == band_name,
@@ -433,7 +426,7 @@ def get_texture_timeline(species: str, plant_id: str, band_name: str, texture_ty
         raise HTTPException(status_code=500, detail=f"Error retrieving texture timeline: {str(e)}")
 
 @router.get("/plant-timeline/{species}/{plant_id}/morphology/{feature}")
-def get_morphology_timeline(species: str, plant_id: str, feature: str):
+def get_morphology_timeline(species: str, plant_id: str, feature: str, db: Session = Depends(get_db)):
     """
     Get timeline data for a specific morphology feature.
     Supported features: size_area, size_convex_hull_area, size_solidity, size_perimeter, size_width, size_height,
@@ -441,8 +434,6 @@ def get_morphology_timeline(species: str, plant_id: str, feature: str):
     size_ellipse_minor_axis, size_ellipse_angle, size_ellipse_eccentricity, size_num_leaves, size_num_branches
     """
     try:
-        db = next(get_db())
-
         # Map requested feature to MorphologyTimeline field or derived value
         def extract_value(m: MorphologyTimeline) -> float:
             if feature == "size_area":
@@ -514,13 +505,11 @@ def get_morphology_timeline(species: str, plant_id: str, feature: str):
         raise HTTPException(status_code=500, detail=f"Error retrieving morphology timeline: {str(e)}")
 
 @router.get("/plant-dates/{species}/{plant_id}")
-def get_plant_dates(species: str, plant_id: str):
+def get_plant_dates(species: str, plant_id: str, db: Session = Depends(get_db)):
     """
     Get available dates for a specific plant from plants.dates_captured.
     """
     try:
-        db = next(get_db())
-        
         plant = db.query(Plant).filter(
             Plant.id == f"{species}_{plant_id}"
         ).first()

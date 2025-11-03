@@ -6,7 +6,8 @@
       <!-- No results state -->
       <div v-if="!results" class="no-results">
         <div class="no-results-message">
-          <h4>No Results Available</h4>
+          <h4>Selected: {{ species }}</h4>
+          <!-- <h4>No Results Available</h4> -->
           <p>Please run an analysis to see results here.</p>
         </div>
       </div>

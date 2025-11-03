@@ -14,6 +14,8 @@
       <div class="chart-and-config">
         <!-- Chart Container -->
         <div class="chart-container">
+          <canvas ref="timelineChart" width="800" height="400"></canvas>
+
           <div v-if="isLoadingTimeline" class="loading-overlay">
             <div class="loading-spinner"></div>
             <p>Loading timeline data...</p>
@@ -21,7 +23,6 @@
           <div v-else-if="!hasDataLoaded && !hasLoadedOnce" class="no-data-overlay">
             <p>Select a feature type and specific feature to load data</p>
           </div>
-          <canvas v-else ref="timelineChart" width="800" height="400"></canvas>
         </div>
         
         <!-- Configuration Panel -->

@@ -9,7 +9,7 @@ from typing import List, Dict, Any
 from pathlib import Path
 
 import boto3
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, HTTPException, UploadFile, File, Depends
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -186,7 +186,8 @@ def process_result_files_upload(db: Session, species: str, files_info: List[Dict
 
 @router.post("/upload/raw-files")
 async def upload_raw_files(
-    files: List[UploadFile] = File(...)
+    files: List[UploadFile] = File(...),
+    db: Session = Depends(get_db)
 ):
     """
     Upload raw plant image files.
@@ -203,9 +204,6 @@ async def upload_raw_files(
         first_filename = files[0].filename
         species = get_species_from_filename(first_filename)
         logger.info(f"Extracted species '{species}' from filename: {first_filename}")
-        
-        # Get database session
-        db = next(get_db())
         
         # Process file information
         files_info = []
@@ -231,7 +229,8 @@ async def upload_raw_files(
 
 @router.post("/upload/result-files")
 async def upload_result_files(
-    files: List[UploadFile] = File(...)
+    files: List[UploadFile] = File(...),
+    db: Session = Depends(get_db)
 ):
     """
     Upload result files from plant analysis.
@@ -248,9 +247,6 @@ async def upload_result_files(
         first_filename = files[0].filename
         species = get_species_from_filename(first_filename)
         logger.info(f"Extracted species '{species}' from filename: {first_filename}")
-        
-        # Get database session
-        db = next(get_db())
         
         # Process file information
         files_info = []
@@ -275,13 +271,11 @@ async def upload_result_files(
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 @router.get("/upload/status")
-async def get_upload_status():
+async def get_upload_status(db: Session = Depends(get_db)):
     """
     Get upload status and statistics.
     """
     try:
-        db = next(get_db())
-        
         # Get basic statistics using the service
         return PlantService.get_plant_statistics(db)
         
@@ -290,13 +284,11 @@ async def get_upload_status():
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 @router.get("/plants/{species}")
-async def get_plants_by_species(species: str):
+async def get_plants_by_species(species: str, db: Session = Depends(get_db)):
     """
     Get all plants for a specific species.
     """
     try:
-        db = next(get_db())
-        
         plants = PlantService.get_plants_by_species(db, species)
         
         return {
