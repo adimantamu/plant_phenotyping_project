@@ -51,6 +51,9 @@ freezegun
 kornia
 timm
 
+# YOLO detection (pot removal for Mullet)
+ultralytics
+
 # Celery and Redis
 celery
 redis

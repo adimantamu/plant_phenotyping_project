@@ -1,0 +1,17 @@
+# Production requirements for read-only demo deployment
+# Minimal dependencies - no ML processing, AWS, or background tasks
+
+# Web framework
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+
+# Database
+sqlalchemy>=2.0.0
+
+# Data processing (for charts)
+pandas>=2.0.0
+numpy>=1.24.0
+scikit-learn>=1.3.0
+
+
+

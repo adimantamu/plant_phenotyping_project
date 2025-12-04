@@ -56,8 +56,12 @@ class PlantService:
                 if capture_date_serialized not in existing_dates:
                     existing_dates.append(capture_date_serialized)
                     existing_dates.sort()
-                    logger.info(f"Added date {capture_date_serialized} to existing plant {plant_id}")
-                plant.dates_captured = existing_dates
+                    plant.dates_captured = existing_dates
+                    logger.info(f"Added date {capture_date_serialized} to existing plant {plant_id}. All dates: {existing_dates}")
+                else:
+                    logger.info(f"Date {capture_date_serialized} already exists for plant {plant_id}")
+                # Ensure changes are tracked
+                db.add(plant)
             else:
                 # Create new plant
                 plant = Plant(
@@ -65,10 +69,12 @@ class PlantService:
                     species=species,
                     dates_captured=[capture_date_serialized]
                 )
-                db.merge(plant)
-                logger.info(f"Created new plant {plant_id} for species {species}")
+                db.add(plant)
+                logger.info(f"Created new plant {plant_id} for species {species} with date {capture_date_serialized}")
             
             db.commit()
+            db.refresh(plant)
+            logger.info(f"Committed plant {plant_id}. Current dates: {plant.dates_captured}")
             return plant
             
         except IntegrityError as e:

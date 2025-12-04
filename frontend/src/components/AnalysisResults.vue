@@ -42,13 +42,13 @@
               <div v-if="mainImages_DB.length">
                 <div class="image-grid">
                   <div v-for="img in mainImages_DB" :key="img.label" class="image-item">
-                    <h4 class="image-title">{{ img.label }} Image</h4>
                     <img 
                       :src="img.url" 
                       :alt="img.label" 
                       class="result-image clickable" 
                       @click="openImageModal(img)"
                     />
+                    <h4 class="image-title">{{ img.label.replace(/Image/gi, '').trim() }}</h4>
                   </div>
                 </div>
               </div>
@@ -70,13 +70,13 @@
               <div v-if="textureImages_DB.length">
                 <div class="image-grid">
                   <div v-for="img in textureImages_DB" :key="img.label" class="image-item">
-                    <h4 class="image-title">{{ img.label }}</h4>
                     <img 
                       :src="img.url" 
                       :alt="img.label" 
                       class="result-image clickable" 
                       @click="openImageModal(img)"
                     />
+                    <h4 class="image-title">{{ img.label.replace(/Image/gi, '').trim() }}</h4>
                   </div>
                 </div>
               </div>
@@ -97,13 +97,13 @@
               <div v-if="vegetationIndicesImages_DB.length">
                 <div class="image-grid">
                   <div v-for="img in vegetationIndicesImages_DB" :key="img.label" class="image-item">
-                    <h4 class="image-title">{{ img.label }}</h4>
                     <img 
                       :src="img.url" 
                       :alt="img.label" 
                       class="result-image clickable" 
                       @click="openImageModal(img)"
                     />
+                    <h4 class="image-title">{{ img.label.replace(/Image/gi, '').trim() }}</h4>
                   </div>
                 </div>
               </div>
@@ -124,7 +124,6 @@
               <div v-if="morphologicalImages.length">
                 <div class="image-grid">
                   <div v-for="img in morphologicalImages" :key="img.label" class="image-item">
-                    <h4 class="image-title">{{ img.label }}</h4>
                     <img 
                       :src="img.url" 
                       :alt="img.label" 
@@ -133,6 +132,7 @@
                       @error="handleImageError($event, img.key)"
                       @load="img.loaded = true"
                     />
+                    <h4 class="image-title">{{ img.label.replace(/Image/gi, '').trim() }}</h4>
                   </div>
                 </div>
               </div>
@@ -281,6 +281,11 @@
                 :analysis-date="analysisDate"
               />
             </div>
+
+            <!-- Charts Tab -->
+            <div v-else-if="activeTab === 8" class="tab-panel charts-tab">
+              <ChartsView />
+            </div>
           </div>
         </div>
       </div>
@@ -310,11 +315,14 @@
 
 <script>
 import PlantTimeline from './PlantTimeline.vue';
+import ChartsView from './ChartsView.vue';
+import JSZip from 'jszip';
 
 export default {
   name: 'AnalysisResults',
   components: {
-    PlantTimeline
+    PlantTimeline,
+    ChartsView
   },
   props: {
     // Basic props
@@ -346,11 +354,6 @@ export default {
     },
     
     showStatus: {
-      type: Boolean,
-      default: true
-    },
-    
-    showCharts: {
       type: Boolean,
       default: true
     }
@@ -390,7 +393,8 @@ export default {
         { label: 'Vegetation Indices Table', key: 'veg-indices-table' },
         { label: 'Texture Features Table', key: 'texture-features-table' },
         { label: 'Morphological Features Table', key: 'morphological-features-table' },
-        { label: 'Plant Timeline', key: 'plant-timeline' }
+        { label: 'Plant Timeline', key: 'plant-timeline' },
+        { label: 'Charts', key: 'charts' }
       ],
       
       // Loading states
@@ -849,7 +853,6 @@ export default {
       return items;
     },
     
-    
 
   },
   
@@ -921,64 +924,233 @@ export default {
     },
     
 
-    // Download all images for a specific type
-    downloadAllImages() {
-      // let images = [];
-      
-      // if (type === 'main') {
-      //   images = this.mainImages;
-      // } else if (type === 'texture') {
-      //   images = this.textureImages;
-      // } else if (type === 'vegetation') {
-      //   images = this.availableVegIndexImages;
-      // }
-      
-      // if (images.length === 0) {
-      //   alert('No images to download for this type.');
-      //   return;
-      // }
+    // Download a single image
+    async downloadImage(image) {
+      if (!image || !image.url) {
+        console.error('Invalid image object:', image);
+        return;
+      }
 
-      // const zip = new JSZip();
-      // const promises = images.map(async (img, index) => {
-      //   try {
-      //     const response = await fetch(img.url);
-      //     if (!response.ok) {
-      //       throw new Error(`Failed to fetch ${img.label}`);
-      //     }
-      //     const blob = await response.blob();
-      //     const name = img.label.replace(/[^a-zA-Z0-9]/g, '_'); // Clean up label for filename
-      //     return zip.file(`${name}.png`, blob);
-      //   } catch (error) {
-      //     console.error(`Error downloading ${img.label}:`, error);
-      //     return null;
-      //   }
-      // });
-
-      // Promise.all(promises).then(() => {
-      //   zip.generateAsync({ type: "blob" }).then(function(blob) {
-      //     const url = window.URL.createObjectURL(blob);
-      //     const a = document.createElement('a');
-      //     a.href = url;
-      //     a.download = `${type}_images.zip`;
-      //     a.click();
-      //     window.URL.revokeObjectURL(url);
-      //   });
-      // }).catch(error => {
-      //   console.error('Error creating zip file:', error);
-      //   alert('Error creating download file. Please try again.');
-      // });
-    },
-
-    downloadModalImage() {
-      if (this.selectedImage && this.selectedImage.url) {
+      try {
+        // Try to fetch the image as a blob to handle CORS issues
+        const response = await fetch(image.url);
+        if (!response.ok) {
+          throw new Error(`Failed to fetch image: ${response.statusText}`);
+        }
+        const blob = await response.blob();
+        const blobUrl = window.URL.createObjectURL(blob);
+        
+        // Create a temporary anchor element to trigger download
         const a = document.createElement('a');
-        a.href = this.selectedImage.url;
-        a.download = `${this.selectedImage.label.replace(/[^a-zA-Z0-9]/g, '_')}.png`; // Default to .png
+        a.href = blobUrl;
+        a.download = `${(image.label || 'image').replace(/[^a-zA-Z0-9]/g, '_')}.png`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
+        
+        // Clean up the blob URL
+        window.URL.revokeObjectURL(blobUrl);
+      } catch (error) {
+        console.error('Error downloading image:', error);
+        // Fallback: try direct download or open in new tab
+        try {
+          const a = document.createElement('a');
+          a.href = image.url;
+          a.download = `${(image.label || 'image').replace(/[^a-zA-Z0-9]/g, '_')}.png`;
+          a.target = '_blank';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        } catch (fallbackError) {
+          console.error('Fallback download also failed:', fallbackError);
+          // Last resort: open in new tab
+          window.open(image.url, '_blank');
+        }
       }
     },
+
+    // Download all images for the current tab as a zip file
+    async downloadAllImages() {
+      let images = [];
+      let tabName = '';
+
+      // Get images based on active tab
+      if (this.activeTab === 0) {
+        images = this.mainImages_DB;
+        tabName = 'main_images';
+      } else if (this.activeTab === 1) {
+        images = this.textureImages_DB;
+        tabName = 'texture_images';
+      } else if (this.activeTab === 2) {
+        images = this.vegetationIndicesImages_DB;
+        tabName = 'vegetation_indices_images';
+      } else if (this.activeTab === 3) {
+        images = this.morphologicalImages;
+        tabName = 'morphological_images';
+      }
+
+      if (images.length === 0) {
+        alert('No images available to download.');
+        return;
+      }
+
+      console.log(`Starting download of ${images.length} images for ${tabName}`);
+
+      try {
+        const zip = new JSZip();
+        const folder = zip.folder(tabName);
+        let successCount = 0;
+        let failCount = 0;
+
+        // Process images sequentially using backend proxy
+        for (let i = 0; i < images.length; i++) {
+          const img = images[i];
+          
+          if (!img || !img.url) {
+            console.warn(`Skipping image ${i + 1}: missing URL`);
+            failCount++;
+            continue;
+          }
+
+          try {
+            const filename = `${(img.label || `image_${i + 1}`).replace(/[^a-zA-Z0-9]/g, '_')}.png`;
+            console.log(`Fetching image ${i + 1}/${images.length}: ${img.label}`);
+            
+            // Use backend proxy to fetch image (bypasses CORS)
+            const proxyUrl = `/api/proxy-image?url=${encodeURIComponent(img.url)}`;
+            console.log(`Requesting: ${proxyUrl}`);
+            
+            let response;
+            try {
+              // Create abort controller for timeout
+              const controller = new AbortController();
+              const timeoutId = setTimeout(() => controller.abort(), 30000); // 30 second timeout
+              
+              response = await fetch(proxyUrl, {
+                method: 'GET',
+                headers: {
+                  'Accept': 'image/png,image/jpeg,image/*,*/*'
+                },
+                signal: controller.signal
+              });
+              
+              clearTimeout(timeoutId);
+            } catch (fetchError) {
+              // Network error - fetch failed before getting a response
+              if (fetchError.name === 'AbortError') {
+                throw new Error('Request timeout - backend took too long to respond');
+              } else if (fetchError.name === 'TypeError' && fetchError.message.includes('fetch')) {
+                throw new Error('Network error - cannot reach backend server. Is the backend running?');
+              }
+              throw new Error(`Fetch failed: ${fetchError.message}`);
+            }
+            
+            // Check content type before processing
+            const contentType = response.headers.get('content-type') || '';
+            console.log(`Response status: ${response.status}, Content-Type: ${contentType}`);
+            
+            if (!response.ok) {
+              // Try to get error message from response
+              const errorText = await response.text();
+              console.error(`Proxy error (${response.status}):`, errorText.substring(0, 500));
+              
+              // Try to parse as JSON if possible
+              let errorDetail = errorText;
+              try {
+                const errorJson = JSON.parse(errorText);
+                errorDetail = errorJson.detail || errorJson.message || errorText;
+              } catch (e) {
+                // Not JSON, use text as is
+              }
+              
+              if (response.status === 404) {
+                throw new Error(`Image not found on server: ${img.url}. Error: ${errorDetail.substring(0, 200)}`);
+              } else if (response.status === 500) {
+                throw new Error(`Server error: ${errorDetail.substring(0, 200)}`);
+              }
+              throw new Error(`Backend proxy returned status ${response.status}: ${errorDetail.substring(0, 200)}`);
+            }
+            
+            // Check if response is HTML (error page) before trying to get blob
+            if (contentType.includes('text/html')) {
+              const errorText = await response.text();
+              console.error(`Received HTML instead of image:`, errorText.substring(0, 500));
+              throw new Error(`Backend returned HTML error page. Check backend logs. Response: ${errorText.substring(0, 200)}`);
+            }
+            
+            // Get the blob with explicit type
+            const blob = await response.blob();
+            
+            // Verify blob is valid
+            if (!blob || blob.size === 0) {
+              throw new Error('Received empty or invalid blob');
+            }
+            
+            // Check if we got HTML instead of an image (error page) - double check
+            if (blob.type === 'text/html' || (blob.size < 1000 && blob.size > 0)) {
+              // Read first few bytes to check if it's HTML
+              const text = await blob.slice(0, 200).text();
+              if (text.trim().startsWith('<!DOCTYPE') || text.trim().startsWith('<html') || text.includes('Error')) {
+                console.error(`HTML error page content:`, text);
+                throw new Error(`Received HTML error page instead of image. Size: ${blob.size} bytes. Content: ${text.substring(0, 150)}`);
+              }
+            }
+            
+            // Verify it's actually an image by checking the blob type
+            if (!blob.type.startsWith('image/')) {
+              console.warn(`Warning: ${filename} has unexpected type: ${blob.type}`);
+              // Still try to add it, might work if it's actually an image with wrong content-type
+            }
+            
+            // Add to zip - JSZip will handle the binary data correctly
+            folder.file(filename, blob, { binary: true });
+            successCount++;
+            console.log(`✓ Added: ${filename} (${(blob.size / 1024).toFixed(1)} KB, type: ${blob.type})`);
+          } catch (error) {
+            console.error(`✗ Failed to download ${img.label}:`, error.message);
+            failCount++;
+          }
+        }
+
+        if (successCount === 0) {
+          alert('No images could be downloaded. Please check the console for details.');
+          return;
+        }
+
+        // Generate and download zip
+        console.log(`Generating zip with ${successCount} images...`);
+        const zipBlob = await zip.generateAsync({ 
+          type: 'blob',
+          compression: 'DEFLATE',
+          compressionOptions: { level: 6 }
+        });
+
+        const url = window.URL.createObjectURL(zipBlob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${tabName}_${new Date().getTime()}.zip`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.URL.revokeObjectURL(url);
+
+        if (failCount > 0) {
+          alert(`Downloaded ${successCount} of ${images.length} images. ${failCount} failed.`);
+        } else {
+          console.log(`✓ Successfully downloaded all ${successCount} images!`);
+        }
+      } catch (error) {
+        console.error('Error creating zip file:', error);
+        alert(`Error creating zip file: ${error.message}. Please check the console for details.`);
+      }
+    },
+
+    async downloadModalImage() {
+      if (this.selectedImage && this.selectedImage.url) {
+        await this.downloadImage(this.selectedImage);
+      }
+    },
+    
     
     handleImageError(event, imageType) {
       // Handle image loading errors for morphological images
@@ -1252,22 +1424,28 @@ export default {
 }
 
 .image-item {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(0, 0, 0, 0.25);
   border-radius: 8px;
   padding: 16px;
   text-align: center;
+  display: flex;
+  flex-direction: column;
 }
 
 .image-title {
   color: white;
-  margin-top: 0px;
-  margin-bottom: 12px;
+  margin-top: 12px;
+  margin-bottom: 0px;
   font-size: 16px;
   font-weight: 600;
   text-decoration: underline;
   text-decoration-color: rgb(255, 255, 255);
   text-underline-offset: 8px;
   text-decoration-thickness: 4px;
+  display: inline-block;
+  width: fit-content;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 .result-image {
@@ -1367,59 +1545,107 @@ export default {
   border-color: #333333;
 }
 
-/* Table Styles - More solid background and bolder text */
+/* Table Styles - Professional design */
 .table-container {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+  backdrop-filter: blur(10px);
 }
 
 .data-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   color: white;
   font-size: 14px;
+  font-weight: bold;
   text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
-  border: 1px solid rgba(255, 255, 255, 0.3);
 }
 
 .data-table th { 
-  background: rgba(255, 255, 255, 0.2);
-  padding: 12px 8px;
+  background: #500000;
+  padding: 16px 12px;
   text-align: center;
-  font-weight: 700;
-  border: 1px solid rgba(255, 255, 255, 0.3);
+  font-weight: bold;
+  font-size: 15px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  border-bottom: 2px solid rgba(255, 255, 255, 0.3);
   position: relative;
-  font-size: 22px;
+  white-space: nowrap;
+  color: white;
+}
+
+.data-table th:not(:last-child) {
+  border-right: 1px solid rgba(0, 31, 63, 0.5);
 }
 
 .data-table td {
-  padding: 10px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  font-weight: 600;
-  font-size: 18px;
+  padding: 14px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  font-weight: bold;
+  font-size: 14px;
+  text-align: center;
+  transition: all 0.2s ease;
+  color: white;
 }
 
-.data-table tr:hover {
-  background: rgba(255, 255, 255, 0.1);
+.data-table td:not(:last-child) {
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.data-table tbody tr {
+  transition: all 0.2s ease;
+}
+
+.data-table tbody tr:nth-child(even) {
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.data-table tbody tr:nth-child(odd) {
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.data-table tbody tr:hover {
+  background: rgba(0, 0, 0, 0.4);
+  transform: scale(1.001);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+.data-table tbody tr:hover td {
+  color: rgba(255, 255, 255, 0.95);
+}
+
+.data-table tbody tr:last-child td {
+  border-bottom: none;
 }
 
 .sortable-header {
   cursor: pointer;
   user-select: none;
-  transition: background 0.2s ease;
+  transition: all 0.2s ease;
   text-align: center;
+  position: relative;
 }
 
 .sortable-header:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: #003366;
+}
+
+.sortable-header:active {
+  transform: scale(0.98);
 }
 
 .sort-indicator {
-  margin-left: 4px;
+  margin-left: 6px;
   font-weight: bold;
   color: #4ade80;
+  font-size: 12px;
+  display: inline-block;
+  transition: transform 0.2s ease;
 }
 
 .no-data-message {
@@ -1699,5 +1925,132 @@ export default {
 .image-error p {
   margin: 0;
   font-size: 14px;
+}
+
+/* Charts Tab Styles */
+.charts-tab {
+  color: white;
+}
+
+.charts-container {
+  padding: 20px 0;
+}
+
+.charts-section {
+  margin-bottom: 60px;
+}
+
+.charts-section:last-child {
+  margin-bottom: 0;
+}
+
+.section-title {
+  color: white;
+  font-size: 32px;
+  font-weight: 700;
+  margin-bottom: 30px;
+  text-align: center;
+  text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
+  border-bottom: 3px solid rgba(255, 255, 255, 0.3);
+  padding-bottom: 15px;
+}
+
+.correlation-charts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 30px;
+  margin-top: 30px;
+}
+
+.chart-item {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 20px;
+  text-align: center;
+  max-width: 300px;  /* Increased from 500px - adjust as needed */
+  flex: 1 1 450px;    /* Increased from 400px - adjust as needed */
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+
+.chart-item:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+}
+
+.chart-title {
+  color: white;
+  font-size: 18px;
+  font-weight: 600;
+  margin-bottom: 15px;
+  text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.chart-image {
+  max-width: 75%;
+  width: 550px;        /* Fixed width for correlation charts - adjust as needed */
+  height: auto;         /* Maintains aspect ratio */
+  border-radius: 8px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.chart-image.clickable {
+  cursor: pointer;
+}
+
+.chart-image.clickable:hover {
+  transform: scale(1.05);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+}
+
+.remaining-plots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));  /* Increased from 300px - adjust as needed */
+  gap: 25px;
+  margin-top: 30px;
+}
+
+.plot-item {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 20px;
+  text-align: center;
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+
+.plot-item:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+}
+
+.plot-title {
+  color: white;
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: 15px;
+  text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.plot-image {
+  max-width: 100%;
+  width: 450px;         /* Fixed width for remaining plots - adjust as needed */
+  height: auto;         /* Maintains aspect ratio */
+  border-radius: 8px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.plot-image.clickable {
+  cursor: pointer;
+}
+
+.plot-image.clickable:hover {
+  transform: scale(1.05);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
 }
 </style>

@@ -12,11 +12,13 @@ logging.basicConfig(
 from fastapi import APIRouter, HTTPException, Query, Depends
 # from backend.db.session import SessionLocal
 # from backend.db.models import ProcessedImage
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from io import BytesIO
 from backend.tasks import analyze_plant_task
 from backend.celery_worker import celery_app
 import boto3
 import json
+import os
 from backend.db.database import get_db
 from backend.db.models import Plant, ProcessedData, VegetationIndexTimeline, TextureTimeline, MorphologyTimeline, VEGETATION_INDICES, TEXTURE_FEATURES
 from backend.services.db_service import PlantService
@@ -24,12 +26,17 @@ from sqlalchemy.orm import Session
 
 router = APIRouter()
 
+# Check if read-only mode is enabled
+READ_ONLY_MODE = os.environ.get("READ_ONLY_MODE", "false").lower() == "true"
+
 S3_BUCKET = "plant-analysis-data"  
 S3_IMAGE_PATH_TEMPLATE = "{species}_dataset/{date}/{plant_id}/{plant_id}_frame8.tif" 
 S3_RESULTS_PATH = "results/{species}_results/timeline_images/{plant_id}/{date}/" 
 
 @router.post("/analyze-plant/{species}/{plant_id}")
 async def analyze_plant(species: str, plant_id: str, date: str):
+    if READ_ONLY_MODE:
+        raise HTTPException(status_code=403, detail="Read-only mode: Plant analysis is disabled")
     # Construct the S3 key for the plant image
     key = S3_IMAGE_PATH_TEMPLATE.format(species=species, date=date, plant_id=plant_id)
     task = analyze_plant_task.delay(S3_BUCKET, key, species)
@@ -148,10 +155,10 @@ def get_plant_database_data(species: str, plant_id: str, date: str, db: Session 
             TextureTimeline.date_captured == date_obj
         ).all()
 
-        # Get texture images
+        # Get texture images - use URLs stored in database
         textureImages = {}
         for texture in texture_data:
-            textureImages[f"{texture.band_name}_{texture.texture_type}"] = f"https://plant-analysis-data.s3.us-east-2.amazonaws.com/results/{species}_results/timeline_images/{plant_id}/{date}/texture/{texture.band_name}/{texture.texture_type}.png"
+            textureImages[f"{texture.band_name}_{texture.texture_type}"] = texture.texture_image_key
         
         # Get vegetation index data from timeline on specific date
         veg_data = db.query(VegetationIndexTimeline).filter(
@@ -159,10 +166,10 @@ def get_plant_database_data(species: str, plant_id: str, date: str, db: Session 
             VegetationIndexTimeline.date_captured == date_obj
         ).all()
         
-        # Get vegetation indices images
+        # Get vegetation indices images - use URLs stored in database
         vegImages = {}
         for veg in veg_data:
-            vegImages[veg.index_type] = f"https://plant-analysis-data.s3.us-east-2.amazonaws.com/results/{species}_results/timeline_images/{plant_id}/{date}/vegetation_indices/{veg.index_type}.png"
+            vegImages[veg.index_type] = veg.index_image_key
         
         # Get vegetation indices table data
         vegTable = []
@@ -526,3 +533,148 @@ def get_plant_dates(species: str, plant_id: str, db: Session = Depends(get_db)):
     except Exception as e:
         print(f"Error getting plant dates: {e}")
         raise HTTPException(status_code=500, detail=f"Error retrieving plant dates: {str(e)}")
+
+@router.get("/proxy-image")
+def proxy_image(url: str = Query(..., description="URL of the image to proxy")):
+    """
+    Proxy endpoint to fetch images from S3 using boto3.
+    This bypasses CORS restrictions by fetching images server-side.
+    
+    Example URL: https://plant-analysis-data.s3.us-east-2.amazonaws.com/results/Sorghum_results/timeline_images/plant10/2024-12-10/mask.png
+    """
+    try:
+        from urllib.parse import urlparse, unquote
+        from botocore.exceptions import ClientError
+        
+        # Decode URL in case it's encoded (handles %2F, %3A, etc.)
+        original_url = url
+        url = unquote(url)
+        
+        if not url:
+            raise HTTPException(status_code=400, detail="URL parameter is required")
+        
+        parsed_url = urlparse(url)
+        
+        # Validate it's an S3 URL
+        if 's3' not in parsed_url.netloc or 'amazonaws.com' not in parsed_url.netloc:
+            raise HTTPException(status_code=403, detail="Only S3 URLs are allowed")
+        
+        # Extract bucket and key from S3 URL
+        # Format: https://bucket.s3.region.amazonaws.com/key
+        # Example: https://plant-analysis-data.s3.us-east-2.amazonaws.com/results/Sorghum_results/timeline_images/plant10/2024-12-10/mask.png
+        netloc = parsed_url.netloc
+        
+        # Parse bucket name (everything before the first dot)
+        # For: plant-analysis-data.s3.us-east-2.amazonaws.com
+        # Bucket is: plant-analysis-data
+        dot_index = netloc.find('.')
+        if dot_index == -1:
+            raise HTTPException(status_code=400, detail="Invalid S3 URL format: no bucket found")
+        
+        bucket = netloc[:dot_index]
+        
+        # Key is the full path after the domain (remove leading slash)
+        key = parsed_url.path.lstrip('/')
+        
+        # Debug logging
+        print(f"=== PROXY IMAGE REQUEST ===")
+        print(f"Original URL param: {original_url}")
+        print(f"Decoded URL: {url}")
+        print(f"Parsed netloc: {netloc}")
+        print(f"Bucket: '{bucket}'")
+        print(f"Key: '{key}'")
+        print(f"Full path: {parsed_url.path}")
+        print(f"==========================")
+        
+        # Fetch from S3 using boto3
+        s3 = boto3.client('s3', region_name='us-east-2')
+        
+        try:
+            # First, verify the object exists (this gives better error messages)
+            try:
+                s3.head_object(Bucket=bucket, Key=key)
+                print(f"✓ Object exists in S3: {key}")
+            except ClientError as head_error:
+                error_code = head_error.response.get('Error', {}).get('Code', '')
+                if error_code == '404' or error_code == 'NoSuchKey':
+                    print(f"✗ Image NOT FOUND in S3: bucket={bucket}, key={key}")
+                    raise HTTPException(
+                        status_code=404, 
+                        detail=f"Image not found in S3. Bucket: {bucket}, Key: {key}"
+                    )
+                else:
+                    print(f"✗ S3 head_object error: {head_error}")
+                    raise
+            
+            # Now get the object
+            obj = s3.get_object(Bucket=bucket, Key=key)
+            print(f"✓ Successfully retrieved object from S3")
+        except HTTPException:
+            raise
+        except ClientError as s3_error:
+            error_code = s3_error.response.get('Error', {}).get('Code', '')
+            error_msg = s3_error.response.get('Error', {}).get('Message', str(s3_error))
+            print(f"✗ S3 ClientError: Code={error_code}, Message={error_msg}")
+            if error_code == 'NoSuchKey' or error_code == '404':
+                raise HTTPException(
+                    status_code=404, 
+                    detail=f"Image not found in S3. Bucket: {bucket}, Key: {key}"
+                )
+            raise HTTPException(
+                status_code=500, 
+                detail=f"S3 error ({error_code}): {error_msg}"
+            )
+        
+        # Read image data as bytes
+        image_data = obj['Body'].read()
+        
+        # Verify we got actual binary data
+        if not isinstance(image_data, bytes):
+            image_data = bytes(image_data)
+        
+        # Verify it's not empty
+        if len(image_data) == 0:
+            raise HTTPException(status_code=500, detail="Received empty image from S3")
+        
+        # Verify it's actually an image (check PNG/JPEG magic bytes)
+        is_png = image_data[:8] == b'\x89PNG\r\n\x1a\n'
+        is_jpeg = image_data[:2] == b'\xff\xd8'
+        
+        if not (is_png or is_jpeg):
+            print(f"Warning: Image doesn't have valid PNG/JPEG magic bytes. First 8 bytes: {image_data[:8]}")
+        
+        # Determine content type
+        if is_png or key.lower().endswith('.png'):
+            content_type = 'image/png'
+        elif is_jpeg or key.lower().endswith(('.jpg', '.jpeg')):
+            content_type = 'image/jpeg'
+        else:
+            content_type = 'image/png'  # Default to PNG
+        
+        print(f"Returning image: {len(image_data)} bytes, type: {content_type}")
+        
+        # Return the image as binary data with proper headers
+        return Response(
+            content=image_data,
+            media_type=content_type,
+            headers={
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET",
+                "Access-Control-Allow-Headers": "*",
+                "Content-Disposition": f'inline; filename="{key.split("/")[-1]}"',
+                "Cache-Control": "public, max-age=3600",
+                "Content-Length": str(len(image_data))
+            }
+        )
+    except HTTPException as http_ex:
+        # Re-raise HTTP exceptions as-is (they're already properly formatted)
+        raise http_ex
+    except Exception as e:
+        print(f"Unexpected error in proxy-image: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        # Return JSON error instead of letting FastAPI return HTML
+        raise HTTPException(
+            status_code=500, 
+            detail=f"Error fetching image: {str(e)}"
+        )

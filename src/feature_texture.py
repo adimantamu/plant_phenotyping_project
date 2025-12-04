@@ -2,7 +2,9 @@ import torch
 import numpy as np
 import cv2
 import io
+import os
 import boto3
+from pathlib import Path
 from scipy.signal import convolve2d
 from sklearn.decomposition import PCA
 import torch.nn.functional as F
@@ -12,7 +14,40 @@ from skimage import exposure
 from scipy import ndimage, signal
 from torchvision import transforms
 
-s3 = boto3.client('s3')
+# Load environment variables from .env file
+try:
+    from dotenv import load_dotenv
+    env_file = Path(__file__).parent.parent / '.env'
+    if env_file.exists() and not os.environ.get("AWS_ACCESS_KEY_ID"):
+        load_dotenv(env_file)
+except (ImportError, Exception):
+    pass
+
+def get_s3_client():
+    """Create and return an S3 client with credentials from environment."""
+    AWS_ACCESS_KEY_ID = os.environ.get("AWS_ACCESS_KEY_ID")
+    AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY")
+    S3_REGION = os.environ.get("AWS_DEFAULT_REGION", os.environ.get("REGION", "us-east-2"))
+    
+    if AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY:
+        return boto3.client(
+            's3',
+            region_name=S3_REGION,
+            aws_access_key_id=AWS_ACCESS_KEY_ID,
+            aws_secret_access_key=AWS_SECRET_ACCESS_KEY
+        )
+    else:
+        # Fallback to default credential chain
+        return boto3.client('s3', region_name=S3_REGION)
+
+# Use function to get S3 client instead of global variable
+def _get_s3():
+    """Lazy initialization of S3 client."""
+    if not hasattr(_get_s3, '_client'):
+        _get_s3._client = get_s3_client()
+    return _get_s3._client
+
+s3 = None  # Will be initialized on first use
 def lbp_image(gray, P=8, R=1):
     lbp = local_binary_pattern(gray, P, R, method='uniform')
     return convert_to_uint8(lbp)
@@ -114,7 +149,8 @@ def save_image_to_s3(bucket, key, img_np, cmap='gray'):
     plt.savefig(buf, format='png', dpi=150, bbox_inches='tight')
     plt.close(fig)
     buf.seek(0)
-    s3.upload_fileobj(buf, bucket, key)
+    s3_client = _get_s3()
+    s3_client.upload_fileobj(buf, bucket, key)
 
 def analyze_texture_features(pdata, key=None, s3_bucket=None, s3_prefix=None):
     if not key:
@@ -185,7 +221,8 @@ def analyze_texture_features(pdata, key=None, s3_bucket=None, s3_prefix=None):
                 plt.savefig(buf, format='png', dpi=150, bbox_inches='tight')
                 plt.close(fig)
                 buf.seek(0)
-                s3.upload_fileobj(buf, s3_bucket, f"{bprefix}/orig.png")
+                s3_client = _get_s3()
+                s3_client.upload_fileobj(buf, s3_bucket, f"{bprefix}/orig.png")
             else:
                 save_image_to_s3(s3_bucket, f"{bprefix}/orig.png", orig_img, cmap='gray')
             save_image_to_s3(s3_bucket, f"{bprefix}/gray.png", gray, cmap='gray')

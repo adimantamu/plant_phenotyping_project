@@ -273,7 +273,7 @@ export default {
       selectedTextureBand: '',
       selectedTextureType: '',
       showMean: true,
-      showMedian: true,
+      showMedian: false,
       showStd: false,
       showQ25: false,
       showQ75: false,

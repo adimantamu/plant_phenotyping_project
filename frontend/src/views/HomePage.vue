@@ -74,7 +74,7 @@
           <div class="selection-container">
             <PlantSelectionCard
               title="Biotic"
-              :plants="[{name:'Sorghum', disabled: false}]"
+              :plants="[{name:'Sorghum', disabled: false}, {name: 'Uploaded', disabled: false},{name: 'Mullet', disabled: false}]"
               @select-plant="handlePlantSelection"
               :selectedPlant="selectedPlant"
             />

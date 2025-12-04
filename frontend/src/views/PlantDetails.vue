@@ -2,12 +2,6 @@
   <div id="plant-details">
     <!-- Background layers -->
     <div class="background-container">
-      <!-- Background image layer -->
-      <div
-        class="background-image"
-        :style="backgroundImageStyle"
-        v-if="backgroundImage"
-      ></div>
 
       <!-- Gradient overlay -->
       <div
@@ -185,7 +179,7 @@
 
 <script>
 import AppHeader from '../components/AppHeader.vue'
-import backgroundImage from '@/assets/greenhouse-img2.jpg'
+// import backgroundImage from '@/assets/greenhouse-img2.jpg'
 import ConfigurableButton from '../components/ConfigurableButton.vue'
 import ConfigurableDropdown from '@/components/ConfigurableDropdown.vue';
 import AnalysisResults from '../components/AnalysisResults.vue'
@@ -203,13 +197,13 @@ export default {
     return {
       species: this.$route.params.speciesName,
       // Background configuration
-      backgroundImage: backgroundImage,
-      backgroundImageOpacity: 0.9,
+      // backgroundImage: backgroundImage,
+      // backgroundImageOpacity: 0.90,
 
       // Gradient configuration
       gradientTopColor: '#08B6E0',
       gradientBottomColor: '#05AF6B',
-      gradientOpacity: 0.65,
+      gradientOpacity: 1.0,
 
       // Form data
       selectedPlantId: null,
@@ -234,18 +228,51 @@ export default {
   },
   
   async mounted() {
+    // console.log('PlantDetails: mounted, backgroundImage:', this.backgroundImage);
     await this.loadPlantData();
+    
+    // Check for query parameters to auto-select plant and date
+    if (this.$route.query.plantId) {
+      const plantIdValue = this.$route.query.plantId;
+      // Find matching plant option
+      const plantOption = this.plantIdOptions.find(opt => opt.value === plantIdValue);
+      if (plantOption) {
+        this.selectedPlantId = plantOption;
+        // Load dates for this plant (loadDateOptions expects an object with value property)
+        await this.loadDateOptions(plantOption);
+        
+        // Set date if provided
+        if (this.$route.query.date) {
+          const dateValue = this.$route.query.date;
+          const dateOption = this.dateOptions.find(opt => opt.value === dateValue);
+          if (dateOption) {
+            this.selectedDate = dateOption;
+            // Automatically trigger analysis after a short delay to ensure UI is ready
+            this.$nextTick(() => {
+              setTimeout(() => {
+                this.handleAnalyzeClick();
+              }, 500);
+            });
+          }
+        }
+      }
+    }
   },
   
   computed: {
-    backgroundImageStyle() {
-      if (!this.backgroundImage) return {};
+    // backgroundImageStyle() {
+    //   if (!this.backgroundImage) {
+    //     console.warn('PlantDetails: backgroundImage is not set');
+    //     return {};
+    //   }
 
-      return {
-        backgroundImage: `url(${this.backgroundImage})`,
-        opacity: this.backgroundImageOpacity
-      };
-    },
+    //   const style = {
+    //     backgroundImage: `url(${this.backgroundImage})`,
+    //     opacity: this.backgroundImageOpacity
+    //   };
+    //   console.log('PlantDetails: backgroundImageStyle', style);
+    //   return style;
+    // },
 
     gradientStyle() {
       const topColor = this.hexToRgba(this.gradientTopColor, this.gradientOpacity);
@@ -580,23 +607,37 @@ export default {
 </script>
 
 <style>
-/* Global styles to remove scrollbars */
+/* Global styles - allow scrolling for PlantDetails */
 html, body {
-  overflow: hidden;
+  overflow: auto;
   margin: 0;
   padding: 0;
   height: 100%;
   width: 100%;
 }
 
-/* Hide scrollbars for webkit browsers */
+/* Styled scrollbars for webkit browsers */
 ::-webkit-scrollbar {
-  display: none;
+  width: 10px;
 }
 
-/* Hide scrollbars for Firefox */
+::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.3);
+  border-radius: 5px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.5);
+}
+
+/* Styled scrollbars for Firefox */
 html {
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.3) rgba(0, 0, 0, 0.1);
 }
 </style>
 
@@ -609,7 +650,8 @@ html {
   position: relative;
   height: 100vh;
   width: 100vw;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 /* Background container that covers the entire screen */
