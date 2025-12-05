@@ -4,8 +4,8 @@ import axios from 'axios';
 // Use environment variable for API base URL, fallback to localhost for development
 const API_BASE = process.env.VUE_APP_API_BASE_URL || 'http://localhost:8000/api';
 
-export async function analyzePlant(species, plantId, date) {
-  const url = `${API_BASE}/analyze-plant/${species}/${plantId}?date=${date}`;
+export async function analyzePlant(species, plantId, date, segmentationMethod = "sam3") {
+  const url = `${API_BASE}/analyze-plant/${species}/${plantId}?date=${date}&segmentation_method=${segmentationMethod}`;
   const res = await axios.post(url);
   return res.data;
 }
@@ -61,8 +61,8 @@ export async function getPlantDates(species, plantId) {
  * @param {Function} onProgress - Optional progress callback
  * @returns {Promise<Object>} - The response from the backend.
  */
-export async function uploadFiles(files, endpoint = "raw-files") {
-  const url = `${API_BASE}/upload/${endpoint}`;
+export async function uploadFiles(files, endpoint = "raw-files", segmentationMethod = "sam3") {
+  const url = `${API_BASE}/upload/${endpoint}?segmentation_method=${segmentationMethod}`;
   const formData = new FormData();
 
   // Append each file to the form data

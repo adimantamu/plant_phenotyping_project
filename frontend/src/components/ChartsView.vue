@@ -834,12 +834,12 @@ export default {
           plot_bgcolor: 'rgba(0,0,0,0)',
           font: { color: 'black', weight: 'bold' },
           xaxis: {
-            title: `t-SNE 1 (${(explained[0] * 100).toFixed(1)}%)`,
+            title: 't-SNE 1',
             showgrid: true,
             gridcolor: 'rgba(0,0,0,0.1)'
           },
           yaxis: {
-            title: `t-SNE 2 (${(explained[1] * 100).toFixed(1)}%)`,
+            title: 't-SNE 2',
             showgrid: true,
             gridcolor: 'rgba(0,0,0,0.1)'
           },
@@ -923,9 +923,9 @@ export default {
           plot_bgcolor: 'rgba(0,0,0,0)',
           font: { color: 'black', weight: 'bold' },
           scene: {
-            xaxis: { title: `t-SNE 1 (${(explained[0] * 100).toFixed(1)}%)` },
-            yaxis: { title: `t-SNE 2 (${(explained[1] * 100).toFixed(1)}%)` },
-            zaxis: { title: `t-SNE 3 (${(explained[2] * 100).toFixed(1)}%)` }
+            xaxis: { title: 't-SNE 1' },
+            yaxis: { title: 't-SNE 2' },
+            zaxis: { title: 't-SNE 3' }
           },
           legend: {
             title: { text: 'Mutation Group' },

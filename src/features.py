@@ -249,7 +249,18 @@ def compute_veg_indices(plants, s3_bucket=None, s3_prefix=None):
             if bands is None:
                 continue
             try:
-                vals = [spec[b].squeeze(-1) for b in bands]
+                # Handle different shapes: squeeze only if needed
+                vals = []
+                for b in bands:
+                    arr = spec[b]
+                    if arr.ndim == 3:
+                        if arr.shape[2] == 1:
+                            arr = arr.squeeze(-1)
+                        else:
+                            arr = arr[:, :, 0]  # Take first channel
+                    elif arr.ndim > 3:
+                        arr = arr.squeeze()
+                    vals.append(arr)
             except KeyError:
                 continue
 

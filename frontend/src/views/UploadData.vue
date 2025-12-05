@@ -67,6 +67,19 @@
         </div>
         
         <div class="upload-container">
+          <!-- Segmentation Method Selection (Always Visible) -->
+          <div v-if="!uploadSuccess && !isUploading" class="segmentation-method-selector-top">
+            <label class="selector-label">Segmentation Method:</label>
+            <select v-model="segmentationMethod" class="method-select">
+              <option value="sam3">SAM3 (Default)</option>
+              <option value="rmbg">RMBG-2.0</option>
+            </select>
+            <p class="method-description">
+              <strong>SAM3</strong>: Advanced segmentation with text prompts (recommended for sorghum plants)<br>
+              <strong>RMBG-2.0</strong>: Legacy background removal method
+            </p>
+          </div>
+          
           <!-- Upload Area -->
           <div v-if="!uploadSuccess" class="upload-area" 
                @drop="handleDrop" 
@@ -203,6 +216,7 @@ export default {
       errorMessage: '',
       currentStage: 'upload', // 'upload', 'processing', 'saving', 'complete'
       currentStageDetail: '',
+      segmentationMethod: 'sam3', // Default segmentation method
     };
   },
   computed: {
@@ -382,7 +396,7 @@ export default {
           this._processingInterval = processingProgressInterval;
         }, 2000);
 
-        const result = await uploadFiles(fileArray, 'raw-files');
+        const result = await uploadFiles(fileArray, 'raw-files', this.segmentationMethod);
         
         // Clear any intervals
         if (this._processingInterval) {
@@ -975,6 +989,71 @@ html {
 .file-status.invalid {
   color: #ef4444;
   background: rgba(239, 68, 68, 0.2);
+}
+
+.segmentation-method-selector-top {
+  margin: 0 0 30px 0;
+  padding: 20px;
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(10px);
+  border-radius: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+}
+
+.segmentation-method-selector {
+  margin: 20px 0;
+  padding: 16px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.selector-label {
+  display: block;
+  color: white;
+  font-weight: 600;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+
+.method-select {
+  width: 100%;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  color: white;
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+
+.method-select:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.method-select:focus {
+  outline: none;
+  border-color: #08B6E0;
+  box-shadow: 0 0 0 3px rgba(8, 182, 224, 0.2);
+}
+
+.method-select option {
+  background: #1a1a1a;
+  color: white;
+}
+
+.method-description {
+  margin-top: 12px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.8);
+  line-height: 1.6;
+}
+
+.method-description strong {
+  color: #08B6E0;
 }
 
 .upload-actions {

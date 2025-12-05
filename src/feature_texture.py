@@ -171,7 +171,16 @@ def analyze_texture_features(pdata, key=None, s3_bucket=None, s3_prefix=None):
             stack = []
             mask = pdata.get('mask')
             for b in ['nir', 'red_edge', 'red', 'green']:
-                arr = pdata['spectral_stack'][b].squeeze(-1).astype(float)
+                arr = pdata['spectral_stack'][b]
+                # Handle different shapes: squeeze only if needed
+                if arr.ndim == 3:
+                    if arr.shape[2] == 1:
+                        arr = arr.squeeze(-1)
+                    else:
+                        arr = arr[:, :, 0]  # Take first channel
+                elif arr.ndim > 3:
+                    arr = arr.squeeze()
+                arr = arr.astype(float)
                 arr_m = np.where(mask > 0, arr, np.nan)
                 stack.append(arr_m)
             full = np.stack(stack, axis=-1)
@@ -179,17 +188,27 @@ def analyze_texture_features(pdata, key=None, s3_bucket=None, s3_prefix=None):
             flat = full.reshape(-1, c)
             valid = ~np.isnan(flat).any(axis=1)
             vec = np.zeros(h*w)
-            vec[valid] = PCA(n_components=1, whiten=True).fit_transform(flat[valid].reshape(-1,c)).squeeze()
+            if valid.sum() > 0:
+                vec[valid] = PCA(n_components=1, whiten=True).fit_transform(flat[valid].reshape(-1,c)).squeeze()
             gray_f = vec.reshape(h, w)
             m, M = gray_f[mask>0].min(), gray_f[mask>0].max()
-            gray = ((gray_f - m)/(M-m)*255).astype(np.uint8)
+            gray = ((gray_f - m)/(M-m)*255).astype(np.uint8) if M > m else np.zeros_like(gray_f, dtype=np.uint8)
             orig_img = gray
         else:
-            arr = pdata['spectral_stack'][band].squeeze(-1).astype(float)
+            arr = pdata['spectral_stack'][band]
+            # Handle different shapes: squeeze only if needed
+            if arr.ndim == 3:
+                if arr.shape[2] == 1:
+                    arr = arr.squeeze(-1)
+                else:
+                    arr = arr[:, :, 0]  # Take first channel
+            elif arr.ndim > 3:
+                arr = arr.squeeze()
+            arr = arr.astype(float)
             mask = pdata.get('mask')
             arr_m = np.where(mask > 0, arr, np.nan)
             m, M = np.nanmin(arr_m), np.nanmax(arr_m)
-            gray = ((np.nan_to_num(arr_m, nan=m) - m)/(M-m)*255).astype(np.uint8)
+            gray = ((np.nan_to_num(arr_m, nan=m) - m)/(M-m)*255).astype(np.uint8) if M > m else np.zeros_like(arr_m, dtype=np.uint8)
             orig_img = gray
 
         lbp_map = lbp_image(gray)

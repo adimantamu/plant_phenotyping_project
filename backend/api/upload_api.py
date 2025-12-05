@@ -7,7 +7,7 @@ from pathlib import Path
 import asyncio
 
 import boto3
-from fastapi import APIRouter, HTTPException, UploadFile, File, BackgroundTasks
+from fastapi import APIRouter, HTTPException, UploadFile, File, BackgroundTasks, Query
 from fastapi.responses import JSONResponse
 
 logging.basicConfig(
@@ -74,7 +74,10 @@ async def upload_file_to_s3(file: UploadFile, s3_key: str) -> bool:
         return False
 
 @router.post("/upload/raw-files")
-async def upload_raw_files(files: List[UploadFile] = File(...)):
+async def upload_raw_files(
+    files: List[UploadFile] = File(...),
+    segmentation_method: str = Query("sam3", description="Segmentation method: 'sam3' (default) or 'rmbg'")
+):
     """
     Upload raw plant image files to S3 and trigger analysis pipeline.
     
@@ -84,6 +87,10 @@ async def upload_raw_files(files: List[UploadFile] = File(...)):
     3. Save results to crop-specific folders nested under Uploaded_results:
        'results/Uploaded_results/{Species}_results/...'
     4. Save data to database using species parsed from filename
+    
+    Args:
+        files: List of image files to upload
+        segmentation_method: Segmentation method to use ("sam3" or "rmbg"). Default is "sam3".
     
     Returns upload status and processing status.
     """
@@ -129,7 +136,7 @@ async def upload_raw_files(files: List[UploadFile] = File(...)):
                 from backend.services.upload_processor import process_uploaded_file
                 
                 # Process file (this runs synchronously, but we could make it async)
-                result = process_uploaded_file(file_info['s3_key'], file_info['filename'])
+                result = process_uploaded_file(file_info['s3_key'], file_info['filename'], segmentation_method=segmentation_method)
                 file_info['status'] = "processed"
                 file_info['processing_result'] = result
                 processing_results.append({

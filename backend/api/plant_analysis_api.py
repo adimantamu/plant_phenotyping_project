@@ -19,6 +19,8 @@ from backend.celery_worker import celery_app
 import boto3
 import json
 import os
+import re
+from datetime import datetime
 from backend.db.database import get_db
 from backend.db.models import Plant, ProcessedData, VegetationIndexTimeline, TextureTimeline, MorphologyTimeline, VEGETATION_INDICES, TEXTURE_FEATURES
 from backend.services.db_service import PlantService
@@ -33,13 +35,111 @@ S3_BUCKET = "plant-analysis-data"
 S3_IMAGE_PATH_TEMPLATE = "{species}_dataset/{date}/{plant_id}/{plant_id}_frame8.tif" 
 S3_RESULTS_PATH = "results/{species}_results/timeline_images/{plant_id}/{date}/" 
 
+@router.post("/sync-plants-from-s3/{species}")
+async def sync_plants_from_s3(species: str, date: str = Query(None), db: Session = Depends(get_db)):
+    """
+    Sync plants from S3 to database for a given species and optional date.
+    This ensures plants exist in the database even if they haven't been processed yet.
+    """
+    try:
+        s3 = boto3.client('s3')
+        plants_created = 0
+        
+        if date:
+            # Sync plants for a specific date
+            prefix = f"{species}_dataset/{date}/"
+            response = s3.list_objects_v2(Bucket=S3_BUCKET, Prefix=prefix, Delimiter='/')
+            
+            for prefix_obj in response.get('CommonPrefixes', []):
+                plant_folder = prefix_obj['Prefix'].split('/')[-2]
+                if plant_folder.startswith('plant'):
+                    plant_id = f"{species}_{plant_folder}"
+                    
+                    # Check if plant exists
+                    plant = db.query(Plant).filter(Plant.id == plant_id).first()
+                    if not plant:
+                        # Create plant
+                        plant = Plant(id=plant_id, name=None, species=species, dates_captured=[])
+                        db.add(plant)
+                        plants_created += 1
+                    
+                    # Add date if not already present
+                    date_obj = datetime.strptime(date, "%Y-%m-%d").date()
+                    if plant.dates_captured is None:
+                        plant.dates_captured = []
+                    if date_obj not in plant.dates_captured:
+                        plant.dates_captured.append(date_obj)
+        else:
+            # Sync all dates for the species
+            prefix = f"{species}_dataset/"
+            response = s3.list_objects_v2(Bucket=S3_BUCKET, Prefix=prefix, Delimiter='/')
+            
+            dates = []
+            for prefix_obj in response.get('CommonPrefixes', []):
+                date_str = prefix_obj['Prefix'].split('/')[-2]
+                if re.match(r'\d{4}-\d{2}-\d{2}', date_str):
+                    dates.append(date_str)
+            
+            # For each date, get plants
+            for date_str in dates:
+                date_prefix = f"{species}_dataset/{date_str}/"
+                date_response = s3.list_objects_v2(Bucket=S3_BUCKET, Prefix=date_prefix, Delimiter='/')
+                
+                for prefix_obj in date_response.get('CommonPrefixes', []):
+                    plant_folder = prefix_obj['Prefix'].split('/')[-2]
+                    if plant_folder.startswith('plant'):
+                        plant_id = f"{species}_{plant_folder}"
+                        
+                        # Check if plant exists
+                        plant = db.query(Plant).filter(Plant.id == plant_id).first()
+                        if not plant:
+                            # Create plant
+                            plant = Plant(id=plant_id, name=None, species=species, dates_captured=[])
+                            db.add(plant)
+                            plants_created += 1
+                        
+                        # Add date if not already present
+                        date_obj = datetime.strptime(date_str, "%Y-%m-%d").date()
+                        if plant.dates_captured is None:
+                            plant.dates_captured = []
+                        if date_obj not in plant.dates_captured:
+                            plant.dates_captured.append(date_obj)
+        
+        db.commit()
+        return {"message": f"Synced {plants_created} new plants for {species}", "plants_created": plants_created}
+        
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error syncing plants from S3: {str(e)}")
+
 @router.post("/analyze-plant/{species}/{plant_id}")
-async def analyze_plant(species: str, plant_id: str, date: str):
+async def analyze_plant(species: str, plant_id: str, date: str, segmentation_method: str = "sam3", db: Session = Depends(get_db)):
     if READ_ONLY_MODE:
         raise HTTPException(status_code=403, detail="Read-only mode: Plant analysis is disabled")
+    
+    # Ensure plant exists in database (create if it doesn't)
+    full_plant_id = f"{species}_{plant_id}"
+    plant = db.query(Plant).filter(Plant.id == full_plant_id).first()
+    if not plant:
+        from datetime import datetime as dt
+        date_obj = dt.strptime(date, "%Y-%m-%d").date()
+        plant = Plant(id=full_plant_id, name=None, species=species, dates_captured=[date_obj])
+        db.add(plant)
+        db.commit()
+        print(f"Created plant entry: {full_plant_id} with date {date}")
+    else:
+        # Add date if not already present
+        from datetime import datetime as dt
+        date_obj = dt.strptime(date, "%Y-%m-%d").date()
+        if plant.dates_captured is None:
+            plant.dates_captured = []
+        if date_obj not in plant.dates_captured:
+            plant.dates_captured.append(date_obj)
+            db.commit()
+    
     # Construct the S3 key for the plant image
     key = S3_IMAGE_PATH_TEMPLATE.format(species=species, date=date, plant_id=plant_id)
-    task = analyze_plant_task.delay(S3_BUCKET, key, species)
+    task = analyze_plant_task.delay(S3_BUCKET, key, species, segmentation_method)
     return {"task_id": task.id, "status": "processing started"}
 
 @router.get("/task-status/{task_id}")
@@ -130,28 +230,58 @@ def get_plant_database_data(species: str, plant_id: str, date: str, db: Session 
         date_obj = datetime.strptime(date, "%Y-%m-%d").date()
         
         # Get processed data
-        processed_id = f"{species}_{plant_id}_{date}"
+        # Handle uploaded plants: plant_id format is "Uploaded_{species}_plant{num}" in database
+        # but frontend sends "Uploaded_plant{num}" or just "plant{num}"
+        if plant_id.startswith("Uploaded_"):
+            # If plant_id already starts with "Uploaded_", check if it includes species
+            if f"Uploaded_{species}_" in plant_id:
+                # Already has full format: "Uploaded_{species}_plant{num}"
+                full_plant_id = plant_id
+            else:
+                # Format: "Uploaded_plant{num}" -> convert to "Uploaded_{species}_plant{num}"
+                full_plant_id = plant_id.replace("Uploaded_", f"Uploaded_{species}_")
+        else:
+            # Regular plant: "plant{num}" -> "{species}_plant{num}"
+            full_plant_id = f"{species}_{plant_id}"
+        
+        processed_id = f"{full_plant_id}_{date}"
         processed_data = db.query(ProcessedData).filter(
             ProcessedData.id == processed_id
         ).first()
         
         if not processed_data:
-            raise HTTPException(status_code=404, detail="No data found for this plant and date")
+            # Try alternative lookup by plant_id and date_captured
+            processed_data = db.query(ProcessedData).filter(
+                ProcessedData.plant_id == full_plant_id,
+                ProcessedData.date_captured == date_obj
+            ).first()
+        
+        if not processed_data:
+            raise HTTPException(status_code=404, detail=f"No data found for this plant and date. Looked for processed_id: {processed_id}, plant_id: {full_plant_id}")
         
         base_path = processed_data.image_key
 
         # Get main images using the correct S3 URL format
         S3_BASE_URL = "https://plant-analysis-data.s3.us-east-2.amazonaws.com"
+        
+        # For uploaded plants, use Uploaded_results path; for regular plants, use species_results path
+        if full_plant_id.startswith("Uploaded_"):
+            # Extract plant number from full_plant_id (e.g., "Uploaded_Mullet_plant5" -> "plant5")
+            plant_num = full_plant_id.split("_")[-1]  # Gets "plant5"
+            image_base = f"{S3_BASE_URL}/results/Uploaded_results/{species}_results/timeline_images/{plant_num}/{date}"
+        else:
+            image_base = f"{S3_BASE_URL}/results/{species}_results/timeline_images/{plant_id}/{date}"
+        
         mainImages = {
-            'original': f"{S3_BASE_URL}/results/{species}_results/timeline_images/{plant_id}/{date}/original.png",
-            'mask': f"{S3_BASE_URL}/results/{species}_results/timeline_images/{plant_id}/{date}/mask.png", 
-            'overlay': f"{S3_BASE_URL}/results/{species}_results/timeline_images/{plant_id}/{date}/overlay.png",
-            'segmented': f"{S3_BASE_URL}/results/{species}_results/timeline_images/{plant_id}/{date}/segmented.png"
+            'original': f"{image_base}/original.png",
+            'mask': f"{image_base}/mask.png", 
+            'overlay': f"{image_base}/overlay.png",
+            'segmented': f"{image_base}/segmented.png"
         }
         
         # Get texture data from timeline on specific date
         texture_data = db.query(TextureTimeline).filter(
-            TextureTimeline.plant_id == f"{species}_{plant_id}",
+            TextureTimeline.plant_id == full_plant_id,
             TextureTimeline.date_captured == date_obj
         ).all()
 
@@ -162,7 +292,7 @@ def get_plant_database_data(species: str, plant_id: str, date: str, db: Session 
         
         # Get vegetation index data from timeline on specific date
         veg_data = db.query(VegetationIndexTimeline).filter(
-            VegetationIndexTimeline.plant_id == f"{species}_{plant_id}",
+            VegetationIndexTimeline.plant_id == full_plant_id,
             VegetationIndexTimeline.date_captured == date_obj
         ).all()
         
@@ -203,7 +333,7 @@ def get_plant_database_data(species: str, plant_id: str, date: str, db: Session 
         
         # Get morphology data from timeline on specific date
         morphology_data = db.query(MorphologyTimeline).filter(
-            MorphologyTimeline.plant_id == f"{species}_{plant_id}",
+            MorphologyTimeline.plant_id == full_plant_id,
             MorphologyTimeline.date_captured == date_obj
         ).first()
         

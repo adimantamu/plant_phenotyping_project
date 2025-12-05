@@ -38,6 +38,35 @@ import torch.nn.functional as F
 from transformers import AutoModelForImageSegmentation, AutoProcessor
 from huggingface_hub import login
 
+# Try to import SAM3 (may not be available in all transformers versions)
+SAM3_AVAILABLE = False
+Sam3Processor = None
+Sam3Model = None
+
+try:
+    # Try direct import first
+    from transformers import Sam3Processor, Sam3Model
+    SAM3_AVAILABLE = True
+except ImportError:
+    try:
+        # Try using AutoProcessor/AutoModel as fallback
+        from transformers import AutoProcessor, AutoModelForImageSegmentation
+        # Check if SAM3 model exists on HuggingFace
+        try:
+            # Test if we can load the processor
+            test_processor = AutoProcessor.from_pretrained("facebook/sam3", token=os.getenv("HF_TOKEN"))
+            # If successful, use Auto classes
+            Sam3Processor = AutoProcessor
+            Sam3Model = AutoModelForImageSegmentation
+            SAM3_AVAILABLE = True
+            print("[INFO] SAM3 available via AutoProcessor/AutoModel")
+        except Exception as e:
+            SAM3_AVAILABLE = False
+            print(f"[WARN] SAM3 not available: {e}")
+    except Exception as e:
+        SAM3_AVAILABLE = False
+        print(f"[WARN] Could not check SAM3 availability: {e}")
+
 from src.data_loader import load_single_frame_from_s3
 from src.composite import create_composites, convert_to_uint8
 from src.features import compute_veg_indices, compute_veg_index_features, VEG_INDEX_CHANNELS
@@ -51,6 +80,12 @@ S3_BUCKET = "plant-analysis-data"
 S3_PREFIX = "results/{species}_results/{plant_id}/{date}/"
 
 hf_token = os.getenv("HF_TOKEN")
+# Set HuggingFace cache to home directory to avoid /scratch permission issues
+hf_home = str(Path.home() / ".cache" / "huggingface")
+os.environ["HF_HOME"] = hf_home
+os.environ["TRANSFORMERS_CACHE"] = hf_home
+os.environ["HF_HUB_CACHE"] = hf_home
+
 if hf_token:
     try:
         login(token=hf_token)
@@ -125,21 +160,74 @@ def save_morph_csv(morph_results, bucket, key):
     s3.upload_fileobj(io.BytesIO(data), bucket, key, ExtraArgs={"ContentType":"text/csv"})
 
 # -----------------------------
-# Global: RMBG segmentation model (load ONCE)
+# Global: Segmentation models (load ONCE)
 # -----------------------------
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+
+# RMBG-2.0 model (legacy/default fallback)
 try:
-    RMBG_PROCESSOR = AutoProcessor.from_pretrained("briaai/RMBG-2.0", trust_remote_code=True)
+    # Use home directory cache to avoid /scratch permission issues
+    cache_dir = str(Path.home() / ".cache" / "huggingface")
+    os.makedirs(cache_dir, exist_ok=True)
+    RMBG_PROCESSOR = AutoProcessor.from_pretrained(
+        "briaai/RMBG-2.0", 
+        trust_remote_code=True,
+        cache_dir=cache_dir
+    )
     RMBG = (AutoModelForImageSegmentation
-            .from_pretrained("briaai/RMBG-2.0", trust_remote_code=True)
+            .from_pretrained(
+                "briaai/RMBG-2.0", 
+                trust_remote_code=True,
+                cache_dir=cache_dir
+            )
             .eval()
             .to(DEVICE))
     torch.set_float32_matmul_precision('high')
+    print(f"[INFO] RMBG-2.0 model loaded successfully")
 except Exception as e:
     RMBG = None
     RMBG_PROCESSOR = None
     print(f"[WARN] Could not load RMBG-2.0 model: {e}")
     print(f"[WARN] Error details: {str(e)}")
+
+# SAM3 model (main/default method)
+SAM3_MODEL = None
+SAM3_PROCESSOR = None
+if SAM3_AVAILABLE:
+    try:
+        if hf_token:
+            # Use home directory cache (already set via environment variables above)
+            cache_dir = hf_home
+            os.makedirs(cache_dir, exist_ok=True)
+            
+            # Try loading SAM3 with token
+            if Sam3Processor and Sam3Model:
+                SAM3_MODEL = Sam3Model.from_pretrained(
+                    "facebook/sam3", 
+                    token=hf_token, 
+                    cache_dir=cache_dir,
+                    trust_remote_code=True
+                ).to(DEVICE).eval()
+                SAM3_PROCESSOR = Sam3Processor.from_pretrained(
+                    "facebook/sam3", 
+                    token=hf_token, 
+                    cache_dir=cache_dir,
+                    trust_remote_code=True
+                )
+                print(f"[INFO] SAM3 model loaded successfully from facebook/sam3")
+            else:
+                print(f"[WARN] SAM3 classes not available")
+        else:
+            print(f"[WARN] HF_TOKEN not found; SAM3 model not loaded")
+    except Exception as e:
+        SAM3_MODEL = None
+        SAM3_PROCESSOR = None
+        print(f"[WARN] Could not load SAM3 model: {e}")
+        print(f"[WARN] Error details: {str(e)}")
+        import traceback
+        traceback.print_exc()
+else:
+    print(f"[WARN] SAM3 not available in transformers library; will use RMBG as default")
 
 TRANSFORM_IMAGE = transforms.Compose([
     transforms.Resize((1024, 1024)),
@@ -291,9 +379,147 @@ def save_index(idx, func, spec, mask, s3_bucket, s3_prefix):
         plt.close(fig)
 
 # -----------------------------
+# SAM3 Segmentation Functions
+# -----------------------------
+def segment_with_sam3(image: Image.Image, text_prompt: str = "plant") -> Dict:
+    """
+    Segment image using SAM3 with text prompt.
+    
+    Args:
+        image: PIL Image to segment
+        text_prompt: Text description of the object (e.g., "plant")
+        
+    Returns:
+        Dict with 'masks', 'boxes', 'scores'
+    """
+    if SAM3_MODEL is None or SAM3_PROCESSOR is None:
+        raise ValueError("SAM3 model not available")
+    
+    inputs = SAM3_PROCESSOR(images=image, text=text_prompt, return_tensors="pt").to(DEVICE)
+    with torch.no_grad():
+        outputs = SAM3_MODEL(**inputs)
+    results = SAM3_PROCESSOR.post_process_instance_segmentation(
+        outputs, threshold=0.5, mask_threshold=0.5, target_sizes=inputs.get("original_sizes").tolist()
+    )[0]
+    return {"masks": results["masks"], "boxes": results["boxes"], "scores": results["scores"]}
+
+
+def select_middle_plant(masks: torch.Tensor, boxes: torch.Tensor, image_shape: Tuple[int, int]) -> np.ndarray:
+    """Select the plant closest to the image center (spatial center)."""
+    if len(masks) == 0:
+        return np.zeros(image_shape[:2], dtype=np.uint8)
+    if len(masks) == 1:
+        return (masks[0].cpu().numpy().squeeze() * 255).astype(np.uint8)
+    centers = []
+    for box in boxes:
+        x1, y1, x2, y2 = box.cpu().numpy()
+        centers.append(((x1 + x2) / 2, (y1 + y2) / 2))
+    img_center = (image_shape[1] / 2, image_shape[0] / 2)
+    distances = [np.sqrt((c[0] - img_center[0])**2 + (c[1] - img_center[1])**2) for c in centers]
+    middle_idx = int(np.argmin(distances))
+    return (masks[middle_idx].cpu().numpy().squeeze() * 255).astype(np.uint8)
+
+
+def select_middle_front_plant(masks: torch.Tensor, boxes: torch.Tensor, scores: torch.Tensor = None, image_shape: Tuple[int, int] = None) -> np.ndarray:
+    """
+    Select the middle front (closest to camera) plant.
+    Combines:
+    1. Horizontal position (middle of image) - 40% weight
+    2. Vertical position (lower = closer to camera) - 30% weight  
+    3. Size (larger = closer) - 30% weight
+    """
+    if image_shape is None:
+        raise ValueError("image_shape is required for select_middle_front_plant")
+    if len(masks) == 0:
+        return np.zeros(image_shape[:2], dtype=np.uint8)
+    if len(masks) == 1:
+        return (masks[0].cpu().numpy().squeeze() * 255).astype(np.uint8)
+    
+    img_height, img_width = image_shape[:2]
+    img_center_x = img_width / 2
+    img_center_y = img_height / 2
+    
+    horizontal_scores = []
+    vertical_scores = []
+    size_scores = []
+    
+    for i, box in enumerate(boxes):
+        x1, y1, x2, y2 = box.cpu().numpy()
+        center_x = (x1 + x2) / 2
+        center_y = (y1 + y2) / 2
+        
+        horizontal_dist = abs(center_x - img_center_x)
+        horizontal_scores.append(1.0 / (1.0 + horizontal_dist / img_width))
+        
+        vertical_scores.append(center_y / img_height)
+        
+        mask_area = masks[i].cpu().numpy().sum()
+        size_scores.append(mask_area)
+    
+    max_horizontal = max(horizontal_scores) if max(horizontal_scores) > 0 else 1.0
+    max_vertical = max(vertical_scores) if max(vertical_scores) > 0 else 1.0
+    max_size = max(size_scores) if max(size_scores) > 0 else 1.0
+    
+    horizontal_scores = [s / max_horizontal for s in horizontal_scores]
+    vertical_scores = [s / max_vertical for s in vertical_scores]
+    size_scores = [s / max_size for s in size_scores]
+    
+    combined_scores = [
+        0.4 * h + 0.3 * v + 0.3 * s
+        for h, v, s in zip(horizontal_scores, vertical_scores, size_scores)
+    ]
+    
+    selected_idx = int(np.argmax(combined_scores))
+    return (masks[selected_idx].cpu().numpy().squeeze() * 255).astype(np.uint8)
+
+
+def select_plant_only(masks: torch.Tensor, boxes: torch.Tensor, scores: torch.Tensor, image_shape: Tuple[int, int]) -> np.ndarray:
+    """
+    Select the plant (largest or highest scoring) instead of center plant.
+    For plant1, use this method to select 'the plant only'.
+    """
+    if len(masks) == 0:
+        return np.zeros(image_shape[:2], dtype=np.uint8)
+    if len(masks) == 1:
+        return (masks[0].cpu().numpy().squeeze() * 255).astype(np.uint8)
+    
+    mask_areas = []
+    for mask in masks:
+        area = mask.cpu().numpy().sum()
+        mask_areas.append(area)
+    
+    if scores is not None and len(scores) > 0:
+        scores_array = scores.cpu().numpy()
+        combined_scores = scores_array * 0.7 + (np.array(mask_areas) / max(mask_areas)) * 0.3
+        selected_idx = int(np.argmax(combined_scores))
+    else:
+        selected_idx = int(np.argmax(mask_areas))
+    
+    return (masks[selected_idx].cpu().numpy().squeeze() * 255).astype(np.uint8)
+
+
+def select_plant_mask_sorghum(masks: torch.Tensor, boxes: torch.Tensor, scores: torch.Tensor, 
+                               image_shape: Tuple[int, int], plant_id: str) -> np.ndarray:
+    """
+    Select plant mask based on sorghum-specific logic.
+    - For plant1: select "the plant only" (largest/highest score)
+    - For plant12, plant24, plant2, plant26, plant28, plant29, plant31, plant40, plant42, plant46: 
+      use middle plant (not front)
+    - For others: select middle-front plant
+    """
+    if plant_id and plant_id.lower() == "plant1":
+        return select_plant_only(masks, boxes, scores, image_shape)
+    elif plant_id and plant_id.lower() in ["plant12", "plant24", "plant2", "plant26", "plant28", 
+                                            "plant29", "plant31", "plant40", "plant42", "plant46"]:
+        return select_middle_plant(masks, boxes, image_shape)
+    else:
+        return select_middle_front_plant(masks, boxes, scores, image_shape)
+
+
+# -----------------------------
 # Main pipeline for one plant-frame
 # -----------------------------
-def process_plant_image(bucket, key):
+def process_plant_image(bucket, key, segmentation_method: str = "sam3"):
     """
     Runs the full pipeline for a single plant image in S3:
     - load frame
@@ -316,9 +542,18 @@ def process_plant_image(bucket, key):
     plant_id = ""
     fname = ""
 
+    # Handle "Dr. Mullet's Sorghum" path structure:
+    #   Dr. Mullet's Sorghum/{date}/{plant}/{filename}
+    if len(parts) >= 3 and parts[0] == "Dr. Mullet's Sorghum":
+        crop = "Mullet"
+        date = parts[1] if len(parts) > 1 else ""
+        plant_id = parts[2] if len(parts) > 2 else ""
+        fname = parts[3] if len(parts) > 3 else ""
+        print(f"🌾 Processing Mullet from Dr. Mullet's Sorghum - date: {date}, plant: {plant_id}")
+    
     # Handle new uploaded structure:
     #   Uploaded_dataset/{Species}_dataset/{date}/{filename}
-    if len(parts) >= 4 and parts[0] == "Uploaded_dataset" and parts[1].endswith("_dataset"):
+    elif len(parts) >= 4 and parts[0] == "Uploaded_dataset" and parts[1].endswith("_dataset"):
         dataset_root = parts[0]
         species_dataset = parts[1]
         crop = species_dataset.replace("_dataset", "") if species_dataset else ""
@@ -369,8 +604,11 @@ def process_plant_image(bucket, key):
     # Build dynamic results prefixes based on crop
     # For uploaded data (under Uploaded_dataset), nest results under
     # results/Uploaded_results/{crop}_results/...
+    # Special case: Mullet uses "Mullet_result" (singular) instead of "Mullet_results"
     if parts[0] == "Uploaded_dataset":
         results_root = f"results/Uploaded_results/{crop}_results"
+    elif crop.lower() == "mullet":
+        results_root = "results/Mullet_result"
     else:
         results_root = f"results/{crop}_results"
     prefix = f"{results_root}/timeline_images/{plant_id}/{date}"
@@ -389,17 +627,44 @@ def process_plant_image(bucket, key):
     for _, pdata in flats.items():
         comp = np.asarray(pdata['composite'])
         # Ensure composite has shape (H, W, 3) and dtype uint8
+        # Handle extra dimensions properly (like Mullet data)
         if comp.ndim > 3:
             print(f"[WARN] Composite has ndim {comp.ndim}, squeezing extra dims")
             comp = np.squeeze(comp)
+            # If still has extra dims, take first slice
+            while comp.ndim > 3:
+                if comp.shape[0] == 1:
+                    comp = comp[0]
+                elif comp.shape[-1] > 3:
+                    comp = comp[:, :, :3]
+                else:
+                    comp = comp[:, :, :, 0] if comp.ndim == 4 else comp.squeeze()
         if comp.ndim == 2:
             comp = cv2.cvtColor(comp, cv2.COLOR_GRAY2BGR)
-        elif comp.ndim == 3 and comp.shape[2] > 3:
-            print(f"[WARN] Composite has {comp.shape[2]} channels, keeping first 3")
-            comp = comp[:, :, :3]
+        elif comp.ndim == 3:
+            if comp.shape[2] > 3:
+                print(f"[WARN] Composite has {comp.shape[2]} channels, keeping first 3")
+                comp = comp[:, :, :3]
+            elif comp.shape[2] == 1:
+                comp = cv2.cvtColor(comp, cv2.COLOR_GRAY2BGR)
         if comp.dtype != np.uint8:
             print(f"[WARN] Converting composite dtype from {comp.dtype} to uint8")
             comp = cv2.normalize(comp, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+        
+        # Final validation: ensure shape is (H, W, 3)
+        if comp.ndim != 3 or comp.shape[2] != 3:
+            print(f"[ERROR] Composite shape invalid after processing: {comp.shape}, expected (H, W, 3)")
+            # Try to fix it
+            if comp.ndim == 4:
+                comp = comp[0] if comp.shape[0] == 1 else comp[:, :, :, 0]
+            if comp.ndim == 2:
+                comp = cv2.cvtColor(comp, cv2.COLOR_GRAY2BGR)
+            if comp.ndim == 3 and comp.shape[2] != 3:
+                if comp.shape[2] == 1:
+                    comp = cv2.cvtColor(comp, cv2.COLOR_GRAY2BGR)
+                else:
+                    comp = comp[:, :, :3]
+        
         pdata['composite'] = comp  # keep sanitized version for downstream steps
         if comp is None or not isinstance(comp, np.ndarray) or comp.size == 0:
             print(f"[ERROR] Invalid composite image for plant")
@@ -546,47 +811,78 @@ def process_plant_image(bucket, key):
             assert masked.dtype == comp.dtype, f"masked dtype {masked.dtype} != comp dtype {comp.dtype}"
             print("[YOLO] Applied vase exclusion mask to input image")
 
-        # RMBG segmentation (using global model)
-        if RMBG is None:
-            print("[ERROR] RMBG model not available; cannot segment.")
-            return None
-
+        # Segmentation using selected method (default: SAM3)
         # Convert masked image to PIL
         pil = Image.fromarray(cv2.cvtColor(masked, cv2.COLOR_BGR2RGB))
-
-        # Use RMBG-2.0 processor for preprocessing
-        if RMBG is None or RMBG_PROCESSOR is None:
-            print("[ERROR] RMBG model not available; cannot segment.")
-            return None
-
-        inputs = RMBG_PROCESSOR(images=pil, return_tensors="pt")
-        pixel_values = inputs["pixel_values"].to(DEVICE)
-
-        # Prediction using processor-based inputs (BiRefNet expects tensor as positional arg)
-        with torch.no_grad():
-            outputs = RMBG(pixel_values)
-
-        # Handle RMBG-2.0 output format - get the last prediction and squeeze properly
-        pred = outputs[-1].sigmoid().cpu()
-        if pred.dim() == 4:  # (batch, channels, H, W)
-            pred = pred[0].squeeze()  # Remove batch and channel dims
-        elif pred.dim() == 3:  # (batch, H, W) or (channels, H, W)
-            pred = pred[0] if pred.shape[0] == 1 else pred.squeeze()
-        pred = pred.numpy()
-        print(f"DEBUG: pred shape after processing: {pred.shape}")
-
-        mask_pred = (pred > 0.5).astype(np.uint8) * 255
-        mask_full = cv2.resize(mask_pred, (W, H), interpolation=cv2.INTER_NEAREST)
         
-        # Ensure mask is single channel for OpenCV and correct dtype
-        if len(mask_full.shape) > 2:
-            mask_full = mask_full[:, :, 0] if mask_full.shape[2] == 1 else cv2.cvtColor(mask_full, cv2.COLOR_BGR2GRAY)
-        mask_full = mask_full.astype(np.uint8)
+        if segmentation_method.lower() == "sam3":
+            # SAM3 segmentation (main/default method)
+            if SAM3_MODEL is None or SAM3_PROCESSOR is None:
+                print("[ERROR] SAM3 model not available; falling back to RMBG.")
+                segmentation_method = "rmbg"
+            else:
+                print("▶ Running SAM3 segmentation...")
+                try:
+                    sam3_results = segment_with_sam3(pil, text_prompt="plant")
+                    
+                    # For sorghum plants, use sorghum-specific selection logic
+                    if crop.lower() == "sorghum":
+                        mask_full = select_plant_mask_sorghum(
+                            sam3_results["masks"],
+                            sam3_results["boxes"],
+                            sam3_results["scores"],
+                            (H, W),
+                            plant_id
+                        )
+                    else:
+                        # For other crops, use middle-front plant selection
+                        mask_full = select_middle_front_plant(
+                            sam3_results["masks"],
+                            sam3_results["boxes"],
+                            sam3_results["scores"],
+                            (H, W)
+                        )
+                    
+                    print(f"▶ SAM3 found {len(sam3_results['masks'])} plant(s), selected one")
+                except Exception as e:
+                    print(f"[ERROR] SAM3 segmentation failed: {e}, falling back to RMBG")
+                    segmentation_method = "rmbg"
         
-        # Verify mask dimensions match image dimensions
-        if mask_full.shape[:2] != (H, W):
-            print(f"[WARN] Mask shape {mask_full.shape} doesn't match image shape ({H}, {W}), resizing...")
-            mask_full = cv2.resize(mask_full, (W, H), interpolation=cv2.INTER_NEAREST)
+        if segmentation_method.lower() == "rmbg":
+            # RMBG segmentation (fallback/legacy method)
+            if RMBG is None or RMBG_PROCESSOR is None:
+                print("[ERROR] RMBG model not available; cannot segment.")
+                return None
+
+            print("▶ Running RMBG segmentation...")
+            inputs = RMBG_PROCESSOR(images=pil, return_tensors="pt")
+            pixel_values = inputs["pixel_values"].to(DEVICE)
+
+            # Prediction using processor-based inputs (BiRefNet expects tensor as positional arg)
+            with torch.no_grad():
+                outputs = RMBG(pixel_values)
+
+            # Handle RMBG-2.0 output format - get the last prediction and squeeze properly
+            pred = outputs[-1].sigmoid().cpu()
+            if pred.dim() == 4:  # (batch, channels, H, W)
+                pred = pred[0].squeeze()  # Remove batch and channel dims
+            elif pred.dim() == 3:  # (batch, H, W) or (channels, H, W)
+                pred = pred[0] if pred.shape[0] == 1 else pred.squeeze()
+            pred = pred.numpy()
+            print(f"DEBUG: pred shape after processing: {pred.shape}")
+
+            mask_pred = (pred > 0.5).astype(np.uint8) * 255
+            mask_full = cv2.resize(mask_pred, (W, H), interpolation=cv2.INTER_NEAREST)
+            
+            # Ensure mask is single channel for OpenCV and correct dtype
+            if len(mask_full.shape) > 2:
+                mask_full = mask_full[:, :, 0] if mask_full.shape[2] == 1 else cv2.cvtColor(mask_full, cv2.COLOR_BGR2GRAY)
+            mask_full = mask_full.astype(np.uint8)
+            
+            # Verify mask dimensions match image dimensions
+            if mask_full.shape[:2] != (H, W):
+                print(f"[WARN] Mask shape {mask_full.shape} doesn't match image shape ({H}, {W}), resizing...")
+                mask_full = cv2.resize(mask_full, (W, H), interpolation=cv2.INTER_NEAREST)
 
         # For Mullet: exclude vase areas from final mask
         if is_mullet and yolo_vase_boxes:

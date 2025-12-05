@@ -525,7 +525,7 @@ def save_to_database(
         raise
 
 
-def process_uploaded_file(s3_key: str, filename: str) -> Dict:
+def process_uploaded_file(s3_key: str, filename: str, segmentation_method: str = "sam3") -> Dict:
     """
     Main function to process an uploaded file through the analysis pipeline.
     
@@ -550,8 +550,8 @@ def process_uploaded_file(s3_key: str, filename: str) -> Dict:
     
     try:
         # Step 3: Run pipeline (results are saved to results/Uploaded_results/{Species}_results/)
-        logger.info(f"Running pipeline for: {pipeline_key}")
-        pipeline_result = process_plant_image(S3_BUCKET, pipeline_key)
+        logger.info(f"Running pipeline for: {pipeline_key} with segmentation method: {segmentation_method}")
+        pipeline_result = process_plant_image(S3_BUCKET, pipeline_key, segmentation_method=segmentation_method)
         
         # Step 4: Save to database
         # Use the pipeline's actual output location from the result

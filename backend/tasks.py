@@ -8,7 +8,7 @@ from backend.services.pipeline_runner import process_plant_image
 app = celery_app
 
 @celery_app.task
-def analyze_plant_task(bucket, key, species):
+def analyze_plant_task(bucket, key, species, segmentation_method="sam3"):
     s3 = boto3.client('s3')
     # key example: Sorghum_dataset/2024-12-04/plant7/plant7_frame8.tif
     parts = key.split('/')
@@ -17,7 +17,7 @@ def analyze_plant_task(bucket, key, species):
     input_filename = os.path.basename(key)  # e.g., 'plant7_frame8.tif'
     base, _ = os.path.splitext(input_filename)  # e.g., 'plant7_frame8'
     result_filename = f"{base}_result.json"  # e.g., 'plant7_frame8_result.json'
-    result = process_plant_image(bucket, key, species)
+    result = process_plant_image(bucket, key, segmentation_method=segmentation_method)
     # Save ONLY in results/ folder
     # result_key = f"results/{date}/{plant_id}/{result_filename}"
     result_key = f"results/{species}_results/{plant_id}/{date}/{result_filename}"
