@@ -57,20 +57,11 @@ def process_raw_image(pil_img):
     
     # Split into 4 bands: [green, red, red_edge, nir]
     green, red, red_edge, nir = np.split(stack, 4, axis=-1)
-    
-    # Build pseudo-RGB composite as (green, red_edge, red) - matching reference pipeline
-    composite = np.concatenate([green, red_edge, red], axis=-1)
-    composite_uint8 = convert_to_uint8(composite)
-    
-    # Prepare spectral stack (ensure 2D format by squeezing last dimension)
-    spectral_bands = {
-        "green": green.squeeze(-1) if green.ndim == 3 and green.shape[2] == 1 else green,
-        "red": red.squeeze(-1) if red.ndim == 3 and red.shape[2] == 1 else red,
-        "red_edge": red_edge.squeeze(-1) if red_edge.ndim == 3 and red_edge.shape[2] == 1 else red_edge,
-        "nir": nir.squeeze(-1) if nir.ndim == 3 and nir.shape[2] == 1 else nir
-    }
-    
-    return composite_uint8, spectral_bands
+    # build composite using bands: Red, Red-Edge, Green
+    # Note: OpenCV expects BGR ordering when saving/displaying.
+    # To achieve displayed RGB = (red, red_edge, green), we arrange BGR = (green, red_edge, red).
+    comp = np.concatenate([green, red_edge, red], axis=-1)
+    return convert_to_uint8(comp), {"green": green, "red": red, "red_edge": red_edge, "nir": nir}
 
 # def create_composites(plants):
 #     """
