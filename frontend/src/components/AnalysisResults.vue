@@ -316,7 +316,7 @@
 <script>
 import PlantTimeline from './PlantTimeline.vue';
 import ChartsView from './ChartsView.vue';
-import JSZip from 'jszip';
+import { downloadImagesZip } from '@/api.js';
 
 export default {
   name: 'AnalysisResults',
@@ -997,134 +997,22 @@ export default {
       console.log(`Starting download of ${images.length} images for ${tabName}`);
 
       try {
-        const zip = new JSZip();
-        const folder = zip.folder(tabName);
-        let successCount = 0;
-        let failCount = 0;
-
-        // Process images sequentially using backend proxy
-        for (let i = 0; i < images.length; i++) {
-          const img = images[i];
-          
-          if (!img || !img.url) {
-            console.warn(`Skipping image ${i + 1}: missing URL`);
-            failCount++;
-            continue;
-          }
-
-          try {
-            const filename = `${(img.label || `image_${i + 1}`).replace(/[^a-zA-Z0-9]/g, '_')}.png`;
-            console.log(`Fetching image ${i + 1}/${images.length}: ${img.label}`);
-            
-            // Use backend proxy to fetch image (bypasses CORS)
-            const proxyUrl = `/api/proxy-image?url=${encodeURIComponent(img.url)}`;
-            console.log(`Requesting: ${proxyUrl}`);
-            
-            let response;
-            try {
-              // Create abort controller for timeout
-              const controller = new AbortController();
-              const timeoutId = setTimeout(() => controller.abort(), 30000); // 30 second timeout
-              
-              response = await fetch(proxyUrl, {
-                method: 'GET',
-                headers: {
-                  'Accept': 'image/png,image/jpeg,image/*,*/*'
-                },
-                signal: controller.signal
-              });
-              
-              clearTimeout(timeoutId);
-            } catch (fetchError) {
-              // Network error - fetch failed before getting a response
-              if (fetchError.name === 'AbortError') {
-                throw new Error('Request timeout - backend took too long to respond');
-              } else if (fetchError.name === 'TypeError' && fetchError.message.includes('fetch')) {
-                throw new Error('Network error - cannot reach backend server. Is the backend running?');
-              }
-              throw new Error(`Fetch failed: ${fetchError.message}`);
-            }
-            
-            // Check content type before processing
-            const contentType = response.headers.get('content-type') || '';
-            console.log(`Response status: ${response.status}, Content-Type: ${contentType}`);
-            
-            if (!response.ok) {
-              // Try to get error message from response
-              const errorText = await response.text();
-              console.error(`Proxy error (${response.status}):`, errorText.substring(0, 500));
-              
-              // Try to parse as JSON if possible
-              let errorDetail = errorText;
-              try {
-                const errorJson = JSON.parse(errorText);
-                errorDetail = errorJson.detail || errorJson.message || errorText;
-              } catch (e) {
-                // Not JSON, use text as is
-              }
-              
-              if (response.status === 404) {
-                throw new Error(`Image not found on server: ${img.url}. Error: ${errorDetail.substring(0, 200)}`);
-              } else if (response.status === 500) {
-                throw new Error(`Server error: ${errorDetail.substring(0, 200)}`);
-              }
-              throw new Error(`Backend proxy returned status ${response.status}: ${errorDetail.substring(0, 200)}`);
-            }
-            
-            // Check if response is HTML (error page) before trying to get blob
-            if (contentType.includes('text/html')) {
-              const errorText = await response.text();
-              console.error(`Received HTML instead of image:`, errorText.substring(0, 500));
-              throw new Error(`Backend returned HTML error page. Check backend logs. Response: ${errorText.substring(0, 200)}`);
-            }
-            
-            // Get the blob with explicit type
-            const blob = await response.blob();
-            
-            // Verify blob is valid
-            if (!blob || blob.size === 0) {
-              throw new Error('Received empty or invalid blob');
-            }
-            
-            // Check if we got HTML instead of an image (error page) - double check
-            if (blob.type === 'text/html' || (blob.size < 1000 && blob.size > 0)) {
-              // Read first few bytes to check if it's HTML
-              const text = await blob.slice(0, 200).text();
-              if (text.trim().startsWith('<!DOCTYPE') || text.trim().startsWith('<html') || text.includes('Error')) {
-                console.error(`HTML error page content:`, text);
-                throw new Error(`Received HTML error page instead of image. Size: ${blob.size} bytes. Content: ${text.substring(0, 150)}`);
-              }
-            }
-            
-            // Verify it's actually an image by checking the blob type
-            if (!blob.type.startsWith('image/')) {
-              console.warn(`Warning: ${filename} has unexpected type: ${blob.type}`);
-              // Still try to add it, might work if it's actually an image with wrong content-type
-            }
-            
-            // Add to zip - JSZip will handle the binary data correctly
-            folder.file(filename, blob, { binary: true });
-            successCount++;
-            console.log(`✓ Added: ${filename} (${(blob.size / 1024).toFixed(1)} KB, type: ${blob.type})`);
-          } catch (error) {
-            console.error(`✗ Failed to download ${img.label}:`, error.message);
-            failCount++;
-          }
-        }
-
-        if (successCount === 0) {
-          alert('No images could be downloaded. Please check the console for details.');
+        // Extract image URLs
+        const imageUrls = images
+          .filter(img => img && img.url)
+          .map(img => img.url);
+        
+        if (imageUrls.length === 0) {
+          alert('No valid image URLs found.');
           return;
         }
 
-        // Generate and download zip
-        console.log(`Generating zip with ${successCount} images...`);
-        const zipBlob = await zip.generateAsync({ 
-          type: 'blob',
-          compression: 'DEFLATE',
-          compressionOptions: { level: 6 }
-        });
-
+        console.log(`Requesting zip from backend for ${imageUrls.length} images...`);
+        
+        // Call backend endpoint to create and download zip
+        const zipBlob = await downloadImagesZip(imageUrls, tabName);
+        
+        // Download the zip file
         const url = window.URL.createObjectURL(zipBlob);
         const a = document.createElement('a');
         a.href = url;
@@ -1133,15 +1021,11 @@ export default {
         a.click();
         document.body.removeChild(a);
         window.URL.revokeObjectURL(url);
-
-        if (failCount > 0) {
-          alert(`Downloaded ${successCount} of ${images.length} images. ${failCount} failed.`);
-        } else {
-          console.log(`✓ Successfully downloaded all ${successCount} images!`);
-        }
+        
+        console.log(`✓ Successfully downloaded zip with ${imageUrls.length} images!`);
       } catch (error) {
-        console.error('Error creating zip file:', error);
-        alert(`Error creating zip file: ${error.message}. Please check the console for details.`);
+        console.error('Error downloading zip file:', error);
+        alert(`Error downloading images: ${error.message}. Please check the console for details.`);
       }
     },
 

@@ -81,7 +81,7 @@
           </div>
           
           <!-- Upload Area -->
-          <div v-if="!uploadSuccess" class="upload-area" 
+          <div v-if="!uploadSuccess && !uploadFailed" class="upload-area" 
                @drop="handleDrop" 
                @dragover.prevent 
                @dragenter.prevent
@@ -121,7 +121,7 @@
           </div>
 
           <!-- Selected Files Display -->
-          <div v-if="selectedFiles.length > 0 && !isUploading && !uploadSuccess" class="selected-files">
+          <div v-if="selectedFiles.length > 0 && !isUploading && !uploadSuccess && !uploadFailed" class="selected-files">
             <h4 class="selected-title">Selected Files ({{ selectedFiles.length }})</h4>
             <div class="files-list">
               <div v-for="(file, index) in selectedFiles" :key="index" class="file-item" 
@@ -145,8 +145,36 @@
             <button @click="errorMessage = ''" class="close-error">×</button>
           </div>
 
+          <!-- Failure Page -->
+          <div v-if="uploadFailed" class="failure-page">
+            <div class="failure-icon">
+              <svg width="100" height="100" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="12" cy="12" r="10" stroke="#ef4444" stroke-width="3"/>
+                <path d="M15 9L9 15M9 9L15 15" stroke="#ef4444" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+            <h2 class="failure-title">Upload Failed</h2>
+            <p class="failure-message">{{ uploadResult.message || 'The image analysis failed. Please check your file and try again.' }}</p>
+            <div class="failure-details">
+              <p><strong>Files Uploaded:</strong> {{ uploadResult.files_uploaded || 0 }} of {{ uploadResult.total_files || 0 }}</p>
+              <p><strong>Files Processed:</strong> {{ uploadResult.files_processed || 0 }} of {{ uploadResult.files_uploaded || 0 }}</p>
+              <p v-if="uploadResult.files_failed_processing > 0" class="error-text">
+                <strong>Analysis Failed:</strong> {{ uploadResult.files_failed_processing }} file(s) could not be analyzed
+              </p>
+              <p class="error-note">The file(s) have been removed from storage due to analysis failure.</p>
+            </div>
+            <div class="failure-actions">
+              <button class="upload-another-btn" @click="resetUpload">
+                Try Again
+              </button>
+              <button class="back-btn" @click="goBack">
+                Back to Home
+              </button>
+            </div>
+          </div>
+
           <!-- Success Page -->
-          <div v-if="uploadSuccess" class="success-page">
+          <div v-else-if="uploadSuccess" class="success-page">
             <div class="success-icon">
               <svg width="80" height="80" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <path d="M20 6L9 17L4 12" stroke="#4ade80" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
@@ -212,6 +240,7 @@ export default {
       isUploading: false,
       uploadProgress: 0,
       uploadSuccess: false,
+      uploadFailed: false,
       uploadResult: null,
       errorMessage: '',
       currentStage: 'upload', // 'upload', 'processing', 'saving', 'complete'
@@ -246,7 +275,7 @@ export default {
     
     canViewAnalysis() {
       // Can view analysis if we have at least one successfully processed file
-      return this.uploadSuccess && 
+      return this.uploadSuccess && !this.uploadFailed && 
              this.uploadResult && 
              this.uploadResult.files_processed > 0 &&
              this.selectedFiles.length > 0 &&
@@ -415,6 +444,7 @@ export default {
         const filesUploaded = result.files_uploaded || 0;
         const filesFailed = result.files_failed_upload || 0;
         const filesFailedProcessing = result.files_failed_processing || 0;
+        const filesProcessed = result.files_processed || 0;
         
         if (filesUploaded === 0) {
           // No files were uploaded - show error
@@ -423,6 +453,22 @@ export default {
           this.currentStage = 'upload';
           this.errorMessage = result.detail || result.message || 'Failed to upload files to AWS. Please check your credentials and try again.';
           throw new Error(this.errorMessage);
+        }
+        
+        // Check if all files failed processing
+        if (filesProcessed === 0 && filesUploaded > 0) {
+          // All files failed analysis - show failure page
+          this.uploadProgress = 100;
+          this.currentStage = 'complete';
+          this.currentStageDetail = '';
+          
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          
+          this.uploadResult = result;
+          this.uploadFailed = true;
+          this.uploadSuccess = false;
+          this.isUploading = false;
+          return;
         }
         
         // Stage 4: Complete
@@ -435,6 +481,7 @@ export default {
         // Some or all files processed successfully
         this.uploadResult = result;
         this.uploadSuccess = true;
+        this.uploadFailed = false;
         this.isUploading = false;
         
         // Show warnings if any failures
@@ -460,6 +507,7 @@ export default {
 
     resetUpload() {
       this.uploadSuccess = false;
+      this.uploadFailed = false;
       this.uploadResult = null;
       this.selectedFiles = [];
       this.uploadProgress = 0;
@@ -1136,6 +1184,75 @@ html {
   color: #ef4444;
 }
 
+/* Failure Page */
+.failure-page {
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(10px);
+  border-radius: 20px;
+  padding: 60px 40px;
+  text-align: center;
+  max-width: 600px;
+  margin: 0 auto;
+  border: 2px solid rgba(239, 68, 68, 0.5);
+}
+
+.failure-icon {
+  margin-bottom: 24px;
+  animation: scaleIn 0.5s ease;
+}
+
+.failure-title {
+  color: white;
+  font-size: 36px;
+  font-weight: 700;
+  margin-bottom: 16px;
+  text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
+}
+
+.failure-message {
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 18px;
+  margin-bottom: 30px;
+  text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.failure-details {
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 12px;
+  padding: 24px;
+  margin-bottom: 30px;
+  text-align: left;
+}
+
+.failure-details p {
+  color: white;
+  font-size: 16px;
+  margin: 12px 0;
+  line-height: 1.6;
+}
+
+.failure-details strong {
+  color: #ef4444;
+}
+
+.error-text {
+  color: #fca5a5 !important;
+}
+
+.error-note {
+  color: #fca5a5 !important;
+  font-style: italic;
+  margin-top: 16px !important;
+  padding-top: 16px;
+  border-top: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.failure-actions {
+  display: flex;
+  gap: 16px;
+  justify-content: center;
+}
+
 /* Success Page */
 .success-page {
   background: rgba(255, 255, 255, 0.1);
@@ -1196,6 +1313,10 @@ html {
 
 .success-details strong {
   color: #4ade80;
+}
+
+.warning-text {
+  color: #fbbf24 !important;
 }
 
 .success-actions {

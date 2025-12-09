@@ -118,3 +118,14 @@ export async function getTSNE(dimensions = 2, species = null) {
   const res = await axios.get(url, { params });
   return res.data;
 }
+
+export async function downloadImagesZip(imageUrls, tabName) {
+  const url = `${API_BASE}/download-images-zip`;
+  const res = await axios.post(url, {
+    image_urls: imageUrls,
+    tab_name: tabName
+  }, {
+    responseType: 'blob' // Important: receive as blob for download
+  });
+  return res.data;
+}

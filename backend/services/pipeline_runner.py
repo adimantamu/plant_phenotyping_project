@@ -552,22 +552,15 @@ def process_plant_image(bucket, key, segmentation_method: str = "sam3"):
         print(f"🌾 Processing Mullet from Dr. Mullet's Sorghum - date: {date}, plant: {plant_id}")
     
     # Handle new uploaded structure:
-    #   Uploaded_dataset/{Species}_dataset/{date}/{filename}
-    elif len(parts) >= 4 and parts[0] == "Uploaded_dataset" and parts[1].endswith("_dataset"):
+    #   Uploaded_dataset/{Species}_dataset/{date}/plant{num}/{filename}
+    if len(parts) >= 5 and parts[0] == "Uploaded_dataset" and parts[1].endswith("_dataset"):
         dataset_root = parts[0]
         species_dataset = parts[1]
         crop = species_dataset.replace("_dataset", "") if species_dataset else ""
         date = parts[2]
-        fname = parts[3] if len(parts) > 3 else ""
-
-        pattern = r'^([A-Z][A-Za-z-]+)_(\d{4}-\d{2}-\d{2})_plant(\d+)\.(tiff|tif)$'
-        match = re.match(pattern, fname, re.IGNORECASE)
-        if match:
-            plant_id = f"plant{match.group(3)}"
-            print(f"🌾 Processing uploaded file (new structure) - crop from folder: {crop}, plant={plant_id}")
-        else:
-            plant_id = "plant_unknown"
-            print(f"🌾 Processing uploaded file (new structure) - filename format not recognized, using plant_unknown")
+        plant_id = parts[3]
+        fname = parts[4] if len(parts) > 4 else ""
+        print(f"🌾 Processing uploaded file (new structure) - crop from folder: {crop}")
 
     else:
         # Legacy Uploaded_dataset without species subfolder:
@@ -625,47 +618,7 @@ def process_plant_image(bucket, key, segmentation_method: str = "sam3"):
     is_mullet = crop.lower() == 'mullet'
     
     for _, pdata in flats.items():
-        comp = np.asarray(pdata['composite'])
-        # Ensure composite has shape (H, W, 3) and dtype uint8
-        # Handle extra dimensions properly (like Mullet data)
-        if comp.ndim > 3:
-            print(f"[WARN] Composite has ndim {comp.ndim}, squeezing extra dims")
-            comp = np.squeeze(comp)
-            # If still has extra dims, take first slice
-            while comp.ndim > 3:
-                if comp.shape[0] == 1:
-                    comp = comp[0]
-                elif comp.shape[-1] > 3:
-                    comp = comp[:, :, :3]
-                else:
-                    comp = comp[:, :, :, 0] if comp.ndim == 4 else comp.squeeze()
-        if comp.ndim == 2:
-            comp = cv2.cvtColor(comp, cv2.COLOR_GRAY2BGR)
-        elif comp.ndim == 3:
-            if comp.shape[2] > 3:
-                print(f"[WARN] Composite has {comp.shape[2]} channels, keeping first 3")
-                comp = comp[:, :, :3]
-            elif comp.shape[2] == 1:
-                comp = cv2.cvtColor(comp, cv2.COLOR_GRAY2BGR)
-        if comp.dtype != np.uint8:
-            print(f"[WARN] Converting composite dtype from {comp.dtype} to uint8")
-            comp = cv2.normalize(comp, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
-        
-        # Final validation: ensure shape is (H, W, 3)
-        if comp.ndim != 3 or comp.shape[2] != 3:
-            print(f"[ERROR] Composite shape invalid after processing: {comp.shape}, expected (H, W, 3)")
-            # Try to fix it
-            if comp.ndim == 4:
-                comp = comp[0] if comp.shape[0] == 1 else comp[:, :, :, 0]
-            if comp.ndim == 2:
-                comp = cv2.cvtColor(comp, cv2.COLOR_GRAY2BGR)
-            if comp.ndim == 3 and comp.shape[2] != 3:
-                if comp.shape[2] == 1:
-                    comp = cv2.cvtColor(comp, cv2.COLOR_GRAY2BGR)
-                else:
-                    comp = comp[:, :, :3]
-        
-        pdata['composite'] = comp  # keep sanitized version for downstream steps
+        comp = pdata['composite']
         if comp is None or not isinstance(comp, np.ndarray) or comp.size == 0:
             print(f"[ERROR] Invalid composite image for plant")
             continue
@@ -747,10 +700,10 @@ def process_plant_image(bucket, key, segmentation_method: str = "sam3"):
         comp_h, comp_w = comp.shape[:2]
         if mask_box.shape[:2] != (comp_h, comp_w):
             print(f"[ERROR] Mask shape {mask_box.shape[:2]} doesn't match comp shape {(comp_h, comp_w)}, resizing mask")
-            mask_box = cv2.resize(mask_box, (comp_w, comp_h), interpolation=cv2.INTER_NEAREST)
+            mask_box = cv2.resize(mask_box, (comp_w, comp_h), interpolation=cv2.INTER_NEAREST).astype(np.uint8)
         if mask_box.dtype != np.uint8:
             print(f"[WARN] Converting mask dtype from {mask_box.dtype} to uint8")
-            if hasattr(mask_box, "max") and (mask_box.max() > 255 or mask_box.dtype in [np.uint16, np.float32, np.float64]):
+            if mask_box.max() > 255 or mask_box.dtype in [np.uint16, np.float32, np.float64]:
                 mask_box = cv2.normalize(mask_box, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
             else:
                 mask_box = mask_box.astype(np.uint8)
@@ -758,24 +711,11 @@ def process_plant_image(bucket, key, segmentation_method: str = "sam3"):
         comp_for_mask = comp
         if comp.dtype != np.uint8:
             print(f"[WARN] Converting comp dtype from {comp.dtype} to uint8 for bitwise operation")
-            if hasattr(comp, "max") and (comp.max() > 255 or comp.dtype in [np.uint16, np.float32, np.float64]):
+            if comp.max() > 255 or comp.dtype in [np.uint16, np.float32, np.float64]:
                 comp_for_mask = cv2.normalize(comp, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
             else:
                 comp_for_mask = comp.astype(np.uint8)
-
-        # Final safety check before bitwise_and
-        if mask_box.shape[:2] != comp_for_mask.shape[:2]:
-            print(f"[FALLBACK] mask_box shape {mask_box.shape[:2]} != comp_for_mask shape {comp_for_mask.shape[:2]}; using full-image mask")
-            mask_box = np.ones(comp_for_mask.shape[:2], dtype=np.uint8) * 255
-        if mask_box.dtype != np.uint8:
-            print(f"[FALLBACK] mask_box dtype {mask_box.dtype} is not uint8; forcing uint8")
-            mask_box = mask_box.astype(np.uint8)
-
-        try:
-            masked = cv2.bitwise_and(comp_for_mask, comp_for_mask, mask=mask_box)
-        except cv2.error as e:
-            print(f"[FALLBACK] cv2.bitwise_and failed with error '{e}'. Using unmasked composite instead.")
-            masked = comp_for_mask.copy()
+        masked = cv2.bitwise_and(comp_for_mask, comp_for_mask, mask=mask_box)
         
         # For Mullet: apply vase exclusion to the cropped region
         if is_mullet and crop_mask.min() < 1.0:

@@ -9,11 +9,14 @@ logging.basicConfig(
     force=True
 )
 
-from fastapi import APIRouter, HTTPException, Query, Depends
+from fastapi import APIRouter, HTTPException, Query, Depends, Body
 # from backend.db.session import SessionLocal
 # from backend.db.models import ProcessedImage
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from io import BytesIO
+from typing import List
+import zipfile
+from pydantic import BaseModel
 from backend.tasks import analyze_plant_task
 from backend.celery_worker import celery_app
 import boto3
@@ -27,6 +30,11 @@ from backend.services.db_service import PlantService
 from sqlalchemy.orm import Session
 
 router = APIRouter()
+
+# Request model for download-images-zip
+class DownloadImagesZipRequest(BaseModel):
+    image_urls: List[str]
+    tab_name: str = "images"
 
 # Check if read-only mode is enabled
 READ_ONLY_MODE = os.environ.get("READ_ONLY_MODE", "false").lower() == "true"
@@ -663,6 +671,99 @@ def get_plant_dates(species: str, plant_id: str, db: Session = Depends(get_db)):
     except Exception as e:
         print(f"Error getting plant dates: {e}")
         raise HTTPException(status_code=500, detail=f"Error retrieving plant dates: {str(e)}")
+
+@router.post("/download-images-zip")
+async def download_images_zip(request: DownloadImagesZipRequest):
+    """
+    Download multiple images as a zip file.
+    Fetches images from S3 server-side and creates a zip file.
+    """
+    try:
+        from urllib.parse import urlparse, unquote
+        from botocore.exceptions import ClientError
+        
+        image_urls = request.image_urls
+        tab_name = request.tab_name
+        
+        if not image_urls or len(image_urls) == 0:
+            raise HTTPException(status_code=400, detail="No image URLs provided")
+        
+        s3 = boto3.client('s3', region_name='us-east-2')
+        zip_buffer = BytesIO()
+        
+        # Create zip file in memory
+        with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
+            for idx, url in enumerate(image_urls):
+                try:
+                    # Decode URL
+                    decoded_url = unquote(url)
+                    parsed_url = urlparse(decoded_url)
+                    
+                    # Validate it's an S3 URL
+                    if 's3' not in parsed_url.netloc or 'amazonaws.com' not in parsed_url.netloc:
+                        print(f"Warning: Skipping non-S3 URL: {url}")
+                        continue
+                    
+                    # Extract bucket and key
+                    netloc = parsed_url.netloc
+                    dot_index = netloc.find('.')
+                    if dot_index == -1:
+                        print(f"Warning: Invalid S3 URL format: {url}")
+                        continue
+                    
+                    bucket = netloc[:dot_index]
+                    key = parsed_url.path.lstrip('/')
+                    
+                    # Extract filename from URL for zip entry
+                    filename = key.split('/')[-1] or f"image_{idx + 1}.png"
+                    
+                    # Fetch image from S3
+                    try:
+                        obj = s3.get_object(Bucket=bucket, Key=key)
+                        image_data = obj['Body'].read()
+                        
+                        if not image_data or len(image_data) == 0:
+                            print(f"Warning: Empty image data for {url}")
+                            continue
+                        
+                        # Add to zip
+                        zip_file.writestr(filename, image_data)
+                        print(f"✓ Added to zip: {filename} ({len(image_data)} bytes)")
+                        
+                    except ClientError as s3_error:
+                        error_code = s3_error.response.get('Error', {}).get('Code', '')
+                        print(f"✗ S3 error for {url}: {error_code}")
+                        # Continue with other images
+                        continue
+                        
+                except Exception as e:
+                    print(f"✗ Error processing {url}: {str(e)}")
+                    # Continue with other images
+                    continue
+        
+        # Check if zip has any files
+        zip_buffer.seek(0)
+        if zip_buffer.getvalue() == b'':
+            raise HTTPException(status_code=404, detail="No images could be downloaded")
+        
+        # Prepare zip for download
+        zip_buffer.seek(0)
+        zip_data = zip_buffer.getvalue()
+        
+        return StreamingResponse(
+            iter([zip_data]),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f"attachment; filename={tab_name}_{int(__import__('time').time())}.zip",
+                "Content-Length": str(len(zip_data))
+            }
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error creating zip file: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error creating zip file: {str(e)}")
 
 @router.get("/proxy-image")
 def proxy_image(url: str = Query(..., description="URL of the image to proxy")):

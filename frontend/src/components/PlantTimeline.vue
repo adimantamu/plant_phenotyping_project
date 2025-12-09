@@ -4,7 +4,8 @@
       <div class="header-content">
         <div>
           <h2>Plant Timeline Analysis</h2>
-          <p>{{ plantId.label }} - {{ species }}</p>
+          <p v-if="selectedPlants.length === 0">{{ plantIdDisplayText }} - {{ species }}</p>
+          <p v-else>{{ selectedPlantsDisplayText }} - {{ species }}</p>
         </div>
       </div>
     </div>
@@ -19,15 +20,68 @@
           <div v-if="isLoadingTimeline" class="loading-overlay">
             <div class="loading-spinner"></div>
             <p>Loading timeline data...</p>
+            <p v-if="selectedPlantIds.length > 0" class="loading-detail">
+              Loading data for {{ selectedPlantIds.length }} plant{{ selectedPlantIds.length > 1 ? 's' : '' }}...
+            </p>
+          </div>
+          <div v-else-if="selectedPlantIds.length === 0" class="no-data-overlay">
+            <p>Select at least one plant to view timeline data</p>
           </div>
           <div v-else-if="!hasDataLoaded && !hasLoadedOnce" class="no-data-overlay">
             <p>Select a feature type and specific feature to load data</p>
+          </div>
+          <div v-else-if="hasDataLoaded && currentData.length === 0" class="no-data-overlay">
+            <p>No data available for the selected plants and feature</p>
           </div>
         </div>
         
         <!-- Configuration Panel -->
         <div class="config-panel" :class="{ 'disabled': isLoadingTimeline }">
           <h3>Display Configuration</h3>
+          
+          <!-- Plant Selection (Multi-select) -->
+          <div class="config-group">
+            <label>Select Plants (Max 3):</label>
+            <div class="plant-selector-container">
+              <select 
+                v-model="tempSelectedPlant" 
+                @change="addPlant"
+                :disabled="isLoadingPlants || selectedPlantIds.length >= 3"
+                class="plant-select-dropdown"
+              >
+                <option value="">-- Select a plant --</option>
+                <option 
+                  v-for="plant in availablePlantOptions" 
+                  :key="plant.value" 
+                  :value="plant.value"
+                  :disabled="isPlantSelected(plant.value)"
+                >
+                  {{ plant.label }}
+                </option>
+              </select>
+              <small v-if="selectedPlantIds.length >= 3" class="max-plants-warning">
+                Maximum 3 plants selected
+              </small>
+            </div>
+            
+            <!-- Selected Plants List -->
+            <div v-if="selectedPlants.length > 0" class="selected-plants-list">
+              <div class="selected-plants-header">
+                <span>Selected Plants ({{ selectedPlants.length }}/3):</span>
+              </div>
+              <div class="selected-plant-item" v-for="(plant, index) in selectedPlants" :key="getPlantId(plant)">
+                <span class="plant-name">{{ formatPlantName(getPlantId(plant)) }}</span>
+                <button 
+                  @click="removePlant(index)" 
+                  class="remove-plant-btn"
+                  :disabled="isLoadingTimeline"
+                  title="Remove plant"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          </div>
           
           <!-- Feature Selection -->
           <div class="config-group">
@@ -219,14 +273,18 @@
           <div v-if="currentData.length > 0" class="stats-summary">
             <h4>Statistics Summary</h4>
             <div class="stat-item">
+              <span>Plants:</span>
+              <span>{{ selectedPlantIds.length || 1 }}</span>
+            </div>
+            <div class="stat-item">
               <span>Data Points:</span>
               <span>{{ currentData.length }}</span>
             </div>
-            <div class="stat-item">
+            <div class="stat-item" v-if="availableDates.length > 0">
               <span>Date Range:</span>
-              <span>{{ formatDate(currentData[0]?.date) }} - {{ formatDate(currentData[currentData.length - 1]?.date) }}</span>
+              <span>{{ formatDate(availableDates[0]) }} - {{ formatDate(availableDates[availableDates.length - 1]) }}</span>
             </div>
-            <div class="stat-item">
+            <div class="stat-item" v-if="showMean">
               <span>Mean Range:</span>
               <span>{{ formatValue(minMean) }} - {{ formatValue(maxMean) }}</span>
             </div>
@@ -239,7 +297,7 @@
 
 <script>
 import Chart from 'chart.js/auto';
-import { getVegetationTimeline, getTextureTimeline, getMorphologyTimeline, getPlantDates } from '@/api.js';
+import { getVegetationTimeline, getTextureTimeline, getMorphologyTimeline, getPlantDates, getAvailablePlants } from '@/api.js';
 
 export default {
   name: 'PlantTimeline',
@@ -262,11 +320,11 @@ export default {
     return {
       chart: null,
       loading: false,
-      vegetationData: null,
-      textureData: null,
-      morphologyData: null,
+      // Multi-plant data structure: { plantId: { vegetation: [], texture: [], morphology: [] } }
+      multiPlantData: {},
       plantDates: [],
       isLoadingTimeline: false,
+      isLoadingPlants: false,
       hasLoadedOnce: false,
       selectedFeatureType: 'vegetation',
       selectedFeature: '',
@@ -285,7 +343,10 @@ export default {
       startDate: '',
       endDate: '',
       availableTextureTypes: [],
-      currentData: []
+      currentData: [],
+      selectedPlants: [],
+      plantOptions: [],
+      tempSelectedPlant: '' // Temporary selection for dropdown
     };
   },
   
@@ -298,6 +359,58 @@ export default {
         return this.plantId.value;
       }
       return this.plantId;
+    },
+
+    // Get plant IDs from selected plants
+    selectedPlantIds() {
+      if (!Array.isArray(this.selectedPlants) || this.selectedPlants.length === 0) {
+        return [];
+      }
+      return this.selectedPlants.map(p => this.getPlantId(p)).filter(Boolean);
+    },
+
+    // Available plant options (excluding already selected)
+    availablePlantOptions() {
+      return this.plantOptions.filter(opt => !this.isPlantSelected(opt.value));
+    },
+
+    plantIdDisplayText() {
+      if (!this.plantId) return "Select a Plant";
+      if (typeof this.plantId === 'string') {
+        return this.formatPlantName(this.plantId);
+      }
+      if (this.plantId && typeof this.plantId === 'object') {
+        if (this.plantId.label) return this.plantId.label;
+        if (this.plantId.value) return this.formatPlantName(this.plantId.value);
+      }
+      return String(this.plantId);
+    },
+
+    // Color palette for statistics (consistent across all plants)
+    statisticsColors() {
+      return {
+        mean: '#4A90E2',      // Blue
+        median: '#E24A4A',    // Red
+        std: '#4AE2A0',       // Teal
+        q25: '#E2A04A',       // Orange
+        q75: '#A04AE2',       // Purple
+        min: '#E2E24A',       // Yellow
+        max: '#4AE24A'        // Green
+      };
+    },
+
+    // Plant colors (distinct for each plant)
+    plantColors() {
+      return [
+        '#FF6B6B',  // Coral red
+        '#4ECDC4',  // Turquoise
+        '#95E1D3'   // Mint green
+      ];
+    },
+
+    // Marker shapes for plants
+    plantMarkers() {
+      return ['circle', 'rect', 'triangle'];
     },
 
     availableVegetationIndices() {
@@ -421,11 +534,23 @@ export default {
     },
 
     availableDates() {
-      // Get dates from the actual timeline data
-      const vegDates = this.vegetationData?.map(v => v.date) || [];
-      const textureDates = this.textureData?.map(t => t.date) || [];
-      const allDates = [...new Set([...vegDates, ...textureDates])].sort();
-      return allDates.length > 0 ? allDates : this.plantDates;
+      // Get dates from all plants' timeline data
+      const allDates = new Set();
+      
+      Object.values(this.multiPlantData).forEach(plantData => {
+        if (plantData.vegetation) {
+          plantData.vegetation.forEach(v => allDates.add(v.date));
+        }
+        if (plantData.texture) {
+          plantData.texture.forEach(t => allDates.add(t.date));
+        }
+        if (plantData.morphology) {
+          plantData.morphology.forEach(m => allDates.add(m.date));
+        }
+      });
+      
+      const sortedDates = Array.from(allDates).sort();
+      return sortedDates.length > 0 ? sortedDates : this.plantDates;
     },
 
     hasImages() {
@@ -433,7 +558,7 @@ export default {
     },
 
     hasDataLoaded() {
-      return this.vegetationData || this.textureData || this.morphologyData;
+      return Object.keys(this.multiPlantData).length > 0;
     }
   },
   
@@ -503,7 +628,25 @@ export default {
     }
   },
   
-  mounted() {
+  async mounted() {
+    // Load available plants for dropdown
+    await this.loadAvailablePlants();
+    
+    // Initialize with default plant if provided
+    if (this.actualPlantId) {
+      // Find the option that matches the actual plant ID
+      const matchingOption = this.plantOptions.find(opt => opt.value === this.actualPlantId);
+      if (matchingOption) {
+        this.selectedPlants = [matchingOption];
+      } else if (this.actualPlantId) {
+        // Fallback: create option from plantId
+        this.selectedPlants = [{
+          label: this.formatPlantName(this.actualPlantId),
+          value: this.actualPlantId
+        }];
+      }
+    }
+    
     // Load plant dates first
     this.loadPlantDates();
     
@@ -528,10 +671,147 @@ export default {
   },
   
   methods: {
+    // Format plant name (e.g., "plant1" -> "Plant 1")
+    formatPlantName(plantId) {
+      if (!plantId) return '';
+      const plantNumber = String(plantId).replace(/\D/g, '');
+      return `Plant ${plantNumber}`;
+    },
+
+    // Load available plants for the dropdown
+    async loadAvailablePlants() {
+      try {
+        this.isLoadingPlants = true;
+        const data = await getAvailablePlants();
+        const speciesPlants = data.plants_by_species[this.species] || [];
+        
+        // Convert to dropdown options format
+        this.plantOptions = speciesPlants.map(plant => {
+          const plantNumber = plant.id.replace(/\D/g, '');
+          return {
+            label: `Plant ${plantNumber}`,
+            value: plant.id
+          };
+        }).sort((a, b) => {
+          const aNum = parseInt(a.value.replace(/\D/g, '')) || 0;
+          const bNum = parseInt(b.value.replace(/\D/g, '')) || 0;
+          return aNum - bNum;
+        });
+      } catch (error) {
+        console.error('Error loading available plants:', error);
+        this.plantOptions = [];
+      } finally {
+        this.isLoadingPlants = false;
+      }
+    },
+
+    // Get plant ID from plant object or string
+    getPlantId(plant) {
+      if (typeof plant === 'string') return plant;
+      if (typeof plant === 'object' && plant.value) return plant.value;
+      return String(plant);
+    },
+
+    // Check if a plant is already selected
+    isPlantSelected(plantId) {
+      return this.selectedPlantIds.includes(plantId);
+    },
+
+    // Add a plant to selection
+    addPlant() {
+      if (!this.tempSelectedPlant || this.selectedPlantIds.length >= 3) {
+        this.tempSelectedPlant = '';
+        return;
+      }
+      
+      const plantId = this.tempSelectedPlant;
+      
+      // Check if already selected
+      if (this.isPlantSelected(plantId)) {
+        this.tempSelectedPlant = '';
+        return;
+      }
+      
+      // Find the plant option
+      const plantOption = this.plantOptions.find(opt => opt.value === plantId);
+      if (plantOption) {
+        this.selectedPlants.push(plantOption);
+        // Reset dropdown selection
+        this.tempSelectedPlant = '';
+        // Trigger change handler
+        this.onPlantsChange();
+      }
+    },
+
+    // Remove a plant from selection
+    removePlant(index) {
+      if (index >= 0 && index < this.selectedPlants.length) {
+        this.selectedPlants.splice(index, 1);
+        this.onPlantsChange();
+      }
+    },
+
+    // Handle plant selection change
+    onPlantsChange() {
+      // Ensure selectedPlants is an array
+      if (!Array.isArray(this.selectedPlants)) {
+        this.selectedPlants = [];
+      }
+      
+      // Limit to 3 plants
+      if (this.selectedPlants.length > 3) {
+        this.selectedPlants = this.selectedPlants.slice(0, 3);
+      }
+      
+      // Clear existing data for removed plants
+      const currentPlantIds = this.selectedPlantIds;
+      Object.keys(this.multiPlantData).forEach(plantId => {
+        if (!currentPlantIds.includes(plantId)) {
+          delete this.multiPlantData[plantId];
+        }
+      });
+      
+      // If plants were removed, we still have data, just update chart
+      if (this.selectedPlants.length > 0 && this.hasDataLoaded) {
+        // Update chart immediately with existing data
+        this.$nextTick(() => {
+          if (this.chart) {
+            this.updateChart();
+          }
+        });
+        
+        // Reload data if feature is selected (to get fresh data)
+        if (this.selectedFeature || (this.selectedTextureBand && this.selectedTextureType)) {
+          this.loadTimelineData().then(() => {
+            if (this.chart) {
+              this.updateChart();
+            }
+          });
+        }
+      } else if (this.selectedPlants.length > 0 && (this.selectedFeature || (this.selectedTextureBand && this.selectedTextureType))) {
+        // New plants selected, need to load data
+        this.hasLoadedOnce = false;
+        this.$nextTick(() => {
+          this.loadTimelineData().then(() => {
+            if (this.chart) {
+              this.updateChart();
+            }
+          });
+        });
+      } else if (this.chart) {
+        // Clear chart if no plants selected
+        this.updateChart();
+      }
+    },
+
     async loadPlantDates() {
       try {
-        console.log('Loading plant dates for:', this.species, this.actualPlantId);
-        const response = await getPlantDates(this.species, this.actualPlantId);
+        // Load dates for the first selected plant or default plant
+        const plantIdToUse = this.selectedPlantIds[0] || this.actualPlantId;
+        if (!plantIdToUse) return;
+        
+        console.log('Loading plant dates for:', this.species, plantIdToUse);
+        const response = await getPlantDates(this.species, plantIdToUse);
         this.plantDates = response.dates || [];
         console.log('Plant dates loaded:', this.plantDates);
         
@@ -549,53 +829,87 @@ export default {
         return;
       }
       
+      // Get plants to load data for
+      let plantsToLoad = this.selectedPlantIds;
+      
+      // Fallback to default plantId if no plants selected
+      if (plantsToLoad.length === 0 && this.actualPlantId) {
+        plantsToLoad = [this.actualPlantId];
+        // Also update selectedPlants if it's empty
+        if (this.selectedPlants.length === 0) {
+          const matchingOption = this.plantOptions.find(opt => opt.value === this.actualPlantId);
+          if (matchingOption) {
+            this.selectedPlants = [matchingOption];
+          }
+        }
+      }
+      
+      if (plantsToLoad.length === 0) {
+        console.log('No plants selected to load data for');
+        return;
+      }
+      
       this.isLoadingTimeline = true;
-      console.log('Starting to load timeline data...');
+      console.log('Starting to load timeline data for plants:', plantsToLoad);
       
       try {
-        console.log('Loading timeline data for:', this.species, this.actualPlantId);
+        // Load data for each selected plant
+        const loadPromises = plantsToLoad.map(async (plantId) => {
+          if (!this.multiPlantData[plantId]) {
+            this.multiPlantData[plantId] = {
+              vegetation: null,
+              texture: null,
+              morphology: null
+            };
+          }
+          
+          // Load vegetation data
+          if (this.selectedFeatureType === 'vegetation' && this.selectedFeature) {
+            try {
+              const vegResponse = await getVegetationTimeline(this.species, plantId, this.selectedFeature);
+              this.multiPlantData[plantId].vegetation = vegResponse.timeline || [];
+              if (this.multiPlantData[plantId].vegetation.length > 0) this.hasLoadedOnce = true;
+            } catch (error) {
+              console.error(`Error loading vegetation for ${plantId}:`, error);
+              this.multiPlantData[plantId].vegetation = [];
+            }
+          }
+          
+          // Load texture data
+          if (this.selectedFeatureType === 'texture' && this.selectedTextureBand && this.selectedTextureType) {
+            try {
+              const textureResponse = await getTextureTimeline(
+                this.species, 
+                plantId, 
+                this.selectedTextureBand, 
+                this.selectedTextureType
+              );
+              this.multiPlantData[plantId].texture = textureResponse.timeline || textureResponse || [];
+              if (this.multiPlantData[plantId].texture.length > 0) this.hasLoadedOnce = true;
+            } catch (error) {
+              console.error(`Error loading texture for ${plantId}:`, error);
+              this.multiPlantData[plantId].texture = [];
+            }
+          }
+          
+          // Load morphology data
+          if (this.selectedFeatureType === 'morphology' && this.selectedFeature) {
+            try {
+              const morphResponse = await getMorphologyTimeline(this.species, plantId, this.selectedFeature);
+              this.multiPlantData[plantId].morphology = morphResponse.timeline || [];
+              if (this.multiPlantData[plantId].morphology.length > 0) this.hasLoadedOnce = true;
+            } catch (error) {
+              console.error(`Error loading morphology for ${plantId}:`, error);
+              this.multiPlantData[plantId].morphology = [];
+            }
+          }
+        });
         
-        // Load vegetation data for the selected feature
-        if (this.selectedFeatureType === 'vegetation' && this.selectedFeature) {
-          console.log('Loading vegetation data for feature:', this.selectedFeature);
-          const vegResponse = await getVegetationTimeline(this.species, this.actualPlantId, this.selectedFeature);
-          this.vegetationData = vegResponse.timeline || [];
-          console.log('Vegetation data loaded:', vegResponse);
-          if (this.vegetationData && this.vegetationData.length > 0) this.hasLoadedOnce = true;
-        }
-        
-        // Load texture data for the selected band and type
-        if (this.selectedFeatureType === 'texture' && this.selectedTextureBand && this.selectedTextureType) {
-          console.log('Loading texture data for:', {
-            species: this.species,
-            plantId: this.actualPlantId,
-            band: this.selectedTextureBand,
-            type: this.selectedTextureType
-          });
-          const textureResponse = await getTextureTimeline(this.species, this.actualPlantId, this.selectedTextureBand, this.selectedTextureType);
-          console.log('Raw texture response:', textureResponse);
-          this.textureData = textureResponse.timeline || textureResponse || [];
-          console.log('Processed texture data:', this.textureData);
-          if (this.textureData && this.textureData.length > 0) this.hasLoadedOnce = true;
-        }
-        
-        // Load morphology data for the selected feature
-        if (this.selectedFeatureType === 'morphology' && this.selectedFeature) {
-          console.log('Loading morphology data for feature:', this.selectedFeature);
-          const morphResponse = await getMorphologyTimeline(this.species, this.actualPlantId, this.selectedFeature);
-          this.morphologyData = morphResponse.timeline || [];
-          console.log('Morphology data loaded:', morphResponse);
-          if (this.morphologyData && this.morphologyData.length > 0) this.hasLoadedOnce = true;
-        }
-        
-        console.log('Timeline data loading completed');
+        await Promise.all(loadPromises);
+        console.log('Timeline data loading completed for all plants');
         
       } catch (error) {
         console.error('Error loading timeline data:', error);
-        // Clear data on error
-        this.vegetationData = null;
-        this.textureData = null;
-        this.morphologyData = null;
       } finally {
         this.isLoadingTimeline = false;
         console.log('Loading state reset');
@@ -741,15 +1055,26 @@ export default {
                   return `Date: ${context[0].label}`;
                 },
                 label: (context) => {
-                  return `${context.dataset.label}: ${this.formatValue(context.parsed.y)}`;
+                  const dataset = context.dataset;
+                  return `${dataset.label}: ${this.formatValue(context.parsed.y)}`;
                 },
                 afterBody: (context) => {
                   const dataIndex = context[0].dataIndex;
-                  const dataPoint = this.currentData[dataIndex];
+                  const dataset = context[0].dataset;
+                  const date = this.availableDates[dataIndex];
+                  
+                  if (!date) return [];
+                  
+                  // Find data point for this plant and date
+                  const dataPoint = this.currentData.find(d => 
+                    d.plantId === dataset.plantId && d.date === date
+                  );
+                  
+                  const tooltipLines = [];
                   if (dataPoint && dataPoint.image_key) {
-                    return [`Image: Available`];
+                    tooltipLines.push(`Image: Available`);
                   }
-                  return [];
+                  return tooltipLines;
                 }
               }
             }
@@ -892,14 +1217,24 @@ export default {
         selectedFeatureType: this.selectedFeatureType,
         selectedFeature: this.selectedFeature,
         selectedTextureBand: this.selectedTextureBand,
-        selectedTextureType: this.selectedTextureType
+        selectedTextureType: this.selectedTextureType,
+        selectedPlants: this.selectedPlantIds
       });
+      
+      // Get plants to load data for
+      const plantsToLoad = this.selectedPlantIds.length > 0 
+        ? this.selectedPlantIds 
+        : [this.actualPlantId].filter(Boolean);
+      
+      if (plantsToLoad.length === 0) {
+        console.log('No plants selected - not loading data');
+        return;
+      }
       
       // Automatically load data when feature changes
       if (this.selectedFeatureType === 'vegetation' && this.selectedFeature) {
-        console.log('Loading vegetation data...');
+        console.log('Loading vegetation data for plants:', plantsToLoad);
         await this.loadTimelineData();
-        console.log('Vegetation data after loading:', this.vegetationData);
         this.initializeDates();
         this.$nextTick(() => {
           if (!this.chart) {
@@ -908,9 +1243,8 @@ export default {
           this.updateChart();
         });
       } else if (this.selectedFeatureType === 'texture' && this.selectedTextureBand && this.selectedTextureType) {
-        console.log('Loading texture data...');
+        console.log('Loading texture data for plants:', plantsToLoad);
         await this.loadTimelineData();
-        console.log('Texture data after loading:', this.textureData);
         this.initializeDates();
         this.$nextTick(() => {
           if (!this.chart) {
@@ -919,9 +1253,8 @@ export default {
           this.updateChart();
         });
       } else if (this.selectedFeatureType === 'morphology' && this.selectedFeature) {
-        console.log('Loading morphology data...');
+        console.log('Loading morphology data for plants:', plantsToLoad);
         await this.loadTimelineData();
-        console.log('Morphology data after loading:', this.morphologyData);
         this.initializeDates();
         this.$nextTick(() => {
           if (!this.chart) {
@@ -940,25 +1273,35 @@ export default {
         return;
       }
       
+      // Check if we have plants selected
+      if (this.selectedPlantIds.length === 0) {
+        console.log('No plants selected, clearing chart');
+        this.chart.data.labels = [];
+        this.chart.data.datasets = [];
+        this.chart.update('none');
+        return;
+      }
+      
       this.loading = true;
       console.log('Updating chart...');
       console.log('Current state:', {
+        selectedPlants: this.selectedPlantIds,
         selectedFeatureType: this.selectedFeatureType,
         selectedFeature: this.selectedFeature,
         selectedTextureBand: this.selectedTextureBand,
         selectedTextureType: this.selectedTextureType,
-        vegetationData: this.vegetationData,
-        textureData: this.textureData,
-        morphologyData: this.morphologyData
+        multiPlantData: Object.keys(this.multiPlantData)
       });
       
       try {
         const data = this.getChartData();
         console.log('Chart data:', data);
         
-        if (data.labels.length === 0) {
-          console.warn('No data to display in chart - returning empty data');
-          // Keep the current chart rendered; do not clear to avoid blanking during transitions
+        if (data.labels.length === 0 || data.datasets.length === 0) {
+          console.warn('No data to display in chart');
+          this.chart.data.labels = [];
+          this.chart.data.datasets = [];
+          this.chart.update('none');
           return;
         }
         
@@ -969,7 +1312,7 @@ export default {
         this.chart.options.plugins.title.text = this.getChartTitle();
         
         this.chart.update('active');
-        console.log('Chart updated successfully with', data.labels.length, 'data points');
+        console.log('Chart updated successfully with', data.labels.length, 'labels and', data.datasets.length, 'datasets');
       } catch (error) {
         console.error('Error updating chart:', error);
       } finally {
@@ -978,161 +1321,240 @@ export default {
     },
     
     getChartData() {
-      let timelineData = [];
+      // Get plants to display
+      const plantsToDisplay = this.selectedPlantIds.length > 0 
+        ? this.selectedPlantIds 
+        : [this.actualPlantId].filter(Boolean);
       
-      console.log('Getting chart data for:', {
-        selectedFeatureType: this.selectedFeatureType,
-        selectedFeature: this.selectedFeature,
-        selectedTextureBand: this.selectedTextureBand,
-        selectedTextureType: this.selectedTextureType,
-        vegetationData: this.vegetationData,
-        textureData: this.textureData,
-        plantDates: this.plantDates
-      });
-      
-      if (this.selectedFeatureType === 'vegetation') {
-        if (!this.selectedFeature || !this.vegetationData) {
-          console.log('No vegetation data or feature selected');
-          return { labels: [], datasets: [] };
-        }
-        timelineData = this.vegetationData.filter(v => 
-          this.isDateInRange(v.date)
-        );
-        console.log('Filtered vegetation timeline data:', timelineData);
-      } else if (this.selectedFeatureType === 'texture') {
-        if (!this.selectedTextureBand || !this.selectedTextureType || !this.textureData) {
-          console.log('No texture data or band/type selected:', {
-            selectedTextureBand: this.selectedTextureBand,
-            selectedTextureType: this.selectedTextureType,
-            textureData: this.textureData
-          });
-          return { labels: [], datasets: [] };
-        }
-        console.log('Raw texture data before filtering:', this.textureData);
-        timelineData = this.textureData.filter(t => 
-          this.isDateInRange(t.date)
-        );
-        console.log('Filtered texture timeline data:', timelineData);
-      } else if (this.selectedFeatureType === 'morphology') {
-        if (!this.selectedFeature || !this.morphologyData) {
-          console.log('No morphology data or feature selected:', {
-            selectedFeature: this.selectedFeature,
-            morphologyData: this.morphologyData
-          });
-          return { labels: [], datasets: [] };
-        }
-        console.log('Raw morphology data before filtering:', this.morphologyData);
-        timelineData = this.morphologyData.filter(m => 
-          this.isDateInRange(m.date)
-        );
-        console.log('Filtered morphology timeline data:', timelineData);
+      if (plantsToDisplay.length === 0) {
+        return { labels: [], datasets: [] };
       }
       
-      // Sort by date
-      timelineData.sort((a, b) => new Date(a.date) - new Date(b.date));
+      // Collect all timeline data from all plants
+      const allTimelineData = [];
+      const dateSet = new Set();
+      
+      plantsToDisplay.forEach(plantId => {
+        const plantData = this.multiPlantData[plantId];
+        if (!plantData) return;
+        
+        let plantTimelineData = [];
+        
+        if (this.selectedFeatureType === 'vegetation' && this.selectedFeature && plantData.vegetation) {
+          plantTimelineData = plantData.vegetation.map(item => ({
+            ...item,
+            plantId: plantId,
+            plantName: this.formatPlantName(plantId)
+          }));
+        } else if (this.selectedFeatureType === 'texture' && this.selectedTextureBand && this.selectedTextureType && plantData.texture) {
+          plantTimelineData = plantData.texture.map(item => ({
+            ...item,
+            plantId: plantId,
+            plantName: this.formatPlantName(plantId)
+          }));
+        } else if (this.selectedFeatureType === 'morphology' && this.selectedFeature && plantData.morphology) {
+          plantTimelineData = plantData.morphology.map(item => ({
+            ...item,
+            plantId: plantId,
+            plantName: this.formatPlantName(plantId)
+          }));
+        }
+        
+        // Filter by date range
+        plantTimelineData = plantTimelineData.filter(d => this.isDateInRange(d.date));
+        plantTimelineData.forEach(d => dateSet.add(d.date));
+        allTimelineData.push(...plantTimelineData);
+      });
+      
+      if (allTimelineData.length === 0) {
+        return { labels: [], datasets: [] };
+      }
+      
+      // Get all unique dates and sort them (string comparison works for YYYY-MM-DD format)
+      const allDates = Array.from(dateSet).sort((a, b) => {
+        // Direct string comparison works for YYYY-MM-DD format
+        if (a < b) return -1;
+        if (a > b) return 1;
+        return 0;
+      });
+      const labels = allDates.map(d => this.formatDate(d));
       
       // Store current data for computed properties
-      this.currentData = timelineData;
-      
-      const labels = timelineData.map(d => this.formatDate(d.date));
+      this.currentData = allTimelineData;
       
       const datasets = [];
       
-      if (this.showMean) {
-        datasets.push({
-          label: 'Mean',
-          data: timelineData.map(d => d.mean),
-          borderColor: 'rgb(75, 192, 192)',
-          backgroundColor: 'rgba(75, 192, 192, 0.2)',
-          borderWidth: 2,
-          tension: 0.1,
-          pointRadius: this.showThumbnails ? 0 : 4, // Hide points when showing thumbnails
-          pointHoverRadius: 6,
-          pointBackgroundColor: 'rgba(75, 192, 192, 1)',
-          pointBorderColor: 'rgb(75, 192, 192)',
-          pointBorderWidth: 2
+      // Create datasets for each plant and each statistic
+      plantsToDisplay.forEach((plantId, plantIndex) => {
+        const plantName = this.formatPlantName(plantId);
+        const plantColor = this.plantColors[plantIndex % this.plantColors.length];
+        const markerShape = this.plantMarkers[plantIndex % this.plantMarkers.length];
+        
+        // Get plant's timeline data
+        const plantData = allTimelineData.filter(d => d.plantId === plantId);
+        const plantDataByDate = {};
+        plantData.forEach(d => {
+          plantDataByDate[d.date] = d;
         });
-      }
-      
-      if (this.showMedian) {
-        datasets.push({
-          label: 'Median',
-          data: timelineData.map(d => d.median),
-          borderColor: 'rgb(255, 99, 132)',
-          backgroundColor: 'rgba(255, 99, 132, 0.2)',
-          borderWidth: 2,
-          tension: 0.1,
-          pointRadius: 4,
-          pointHoverRadius: 6
-        });
-      }
-      
-      if (this.showStd && timelineData.length > 0) {
-        datasets.push({
-          label: 'Standard Deviation',
-          data: timelineData.map(d => d.std),
-          borderColor: 'rgba(255, 159, 64, 0.5)',
-          backgroundColor: 'rgba(255, 159, 64, 0.1)',
-          borderWidth: 2,
-          tension: 0.1,
-          pointRadius: 4,
-          pointHoverRadius: 6
-        });
-      }
-
-      if (this.showQ25 && timelineData.length > 0) {
-        datasets.push({
-          label: 'Q25',
-          data: timelineData.map(d => d.q25),
-          borderColor: 'rgba(153, 102, 255, 0.5)',
-          backgroundColor: 'rgba(153, 102, 255, 0.1)',
-          borderWidth: 2,
-          tension: 0.1,
-          pointRadius: 4,
-          pointHoverRadius: 6
-        });
-      }
-
-      if (this.showQ75 && timelineData.length > 0) {
-        datasets.push({
-          label: 'Q75',
-          data: timelineData.map(d => d.q75),
-          borderColor: 'rgba(255, 102, 204, 0.5)',
-          backgroundColor: 'rgba(255, 102, 204, 0.1)',
-          borderWidth: 2,
-          tension: 0.1,
-          pointRadius: 4,
-          pointHoverRadius: 6
-        });
-      }
-
-      if (this.showMin && timelineData.length > 0) {
-        datasets.push({
-          label: 'Min',
-          data: timelineData.map(d => d.min),
-          borderColor: 'rgba(255, 206, 86, 0.5)',
-          backgroundColor: 'rgba(255, 206, 86, 0.1)',
-          borderWidth: 2,
-          tension: 0.1,
-          pointRadius: 4,
-          pointHoverRadius: 6
-        });
-      }
-
-      if (this.showMax && timelineData.length > 0) {
-        datasets.push({
-          label: 'Max',
-          data: timelineData.map(d => d.max),
-          borderColor: 'rgba(255, 99, 132, 0.5)',
-          backgroundColor: 'rgba(255, 99, 132, 0.1)',
-          borderWidth: 2,
-          tension: 0.1,
-          pointRadius: 4,
-          pointHoverRadius: 6
-        });
-      }
+        
+        // Create data arrays aligned with all dates
+        const getDataForStat = (statName) => {
+          return allDates.map(date => {
+            const dataPoint = plantDataByDate[date];
+            return dataPoint ? dataPoint[statName] : null;
+          });
+        };
+        
+        // Mean
+        if (this.showMean) {
+          datasets.push({
+            label: `${plantName} - Mean`,
+            data: getDataForStat('mean'),
+            borderColor: this.statisticsColors.mean,
+            backgroundColor: this.hexToRgba(this.statisticsColors.mean, 0.2),
+            pointBackgroundColor: plantColor,
+            pointBorderColor: this.statisticsColors.mean,
+            pointBorderWidth: 2,
+            borderWidth: 2,
+            tension: 0.1,
+            pointRadius: 5,
+            pointHoverRadius: 7,
+            pointStyle: markerShape,
+            plantId: plantId,
+            statistic: 'mean'
+          });
+        }
+        
+        // Median
+        if (this.showMedian) {
+          datasets.push({
+            label: `${plantName} - Median`,
+            data: getDataForStat('median'),
+            borderColor: this.statisticsColors.median,
+            backgroundColor: this.hexToRgba(this.statisticsColors.median, 0.2),
+            pointBackgroundColor: plantColor,
+            pointBorderColor: this.statisticsColors.median,
+            pointBorderWidth: 2,
+            borderWidth: 2,
+            tension: 0.1,
+            pointRadius: 5,
+            pointHoverRadius: 7,
+            pointStyle: markerShape,
+            plantId: plantId,
+            statistic: 'median'
+          });
+        }
+        
+        // Standard Deviation
+        if (this.showStd) {
+          datasets.push({
+            label: `${plantName} - Std Dev`,
+            data: getDataForStat('std'),
+            borderColor: this.statisticsColors.std,
+            backgroundColor: this.hexToRgba(this.statisticsColors.std, 0.2),
+            pointBackgroundColor: plantColor,
+            pointBorderColor: this.statisticsColors.std,
+            pointBorderWidth: 2,
+            borderWidth: 2,
+            tension: 0.1,
+            pointRadius: 5,
+            pointHoverRadius: 7,
+            pointStyle: markerShape,
+            plantId: plantId,
+            statistic: 'std'
+          });
+        }
+        
+        // Q25
+        if (this.showQ25) {
+          datasets.push({
+            label: `${plantName} - Q25`,
+            data: getDataForStat('q25'),
+            borderColor: this.statisticsColors.q25,
+            backgroundColor: this.hexToRgba(this.statisticsColors.q25, 0.2),
+            pointBackgroundColor: plantColor,
+            pointBorderColor: this.statisticsColors.q25,
+            pointBorderWidth: 2,
+            borderWidth: 2,
+            tension: 0.1,
+            pointRadius: 5,
+            pointHoverRadius: 7,
+            pointStyle: markerShape,
+            plantId: plantId,
+            statistic: 'q25'
+          });
+        }
+        
+        // Q75
+        if (this.showQ75) {
+          datasets.push({
+            label: `${plantName} - Q75`,
+            data: getDataForStat('q75'),
+            borderColor: this.statisticsColors.q75,
+            backgroundColor: this.hexToRgba(this.statisticsColors.q75, 0.2),
+            pointBackgroundColor: plantColor,
+            pointBorderColor: this.statisticsColors.q75,
+            pointBorderWidth: 2,
+            borderWidth: 2,
+            tension: 0.1,
+            pointRadius: 5,
+            pointHoverRadius: 7,
+            pointStyle: markerShape,
+            plantId: plantId,
+            statistic: 'q75'
+          });
+        }
+        
+        // Min
+        if (this.showMin) {
+          datasets.push({
+            label: `${plantName} - Min`,
+            data: getDataForStat('min'),
+            borderColor: this.statisticsColors.min,
+            backgroundColor: this.hexToRgba(this.statisticsColors.min, 0.2),
+            pointBackgroundColor: plantColor,
+            pointBorderColor: this.statisticsColors.min,
+            pointBorderWidth: 2,
+            borderWidth: 2,
+            tension: 0.1,
+            pointRadius: 5,
+            pointHoverRadius: 7,
+            pointStyle: markerShape,
+            plantId: plantId,
+            statistic: 'min'
+          });
+        }
+        
+        // Max
+        if (this.showMax) {
+          datasets.push({
+            label: `${plantName} - Max`,
+            data: getDataForStat('max'),
+            borderColor: this.statisticsColors.max,
+            backgroundColor: this.hexToRgba(this.statisticsColors.max, 0.2),
+            pointBackgroundColor: plantColor,
+            pointBorderColor: this.statisticsColors.max,
+            pointBorderWidth: 2,
+            borderWidth: 2,
+            tension: 0.1,
+            pointRadius: 5,
+            pointHoverRadius: 7,
+            pointStyle: markerShape,
+            plantId: plantId,
+            statistic: 'max'
+          });
+        }
+      });
       
       return { labels, datasets };
+    },
+
+    // Helper to convert hex to rgba
+    hexToRgba(hex, alpha = 1) {
+      const r = parseInt(hex.slice(1, 3), 16);
+      const g = parseInt(hex.slice(3, 5), 16);
+      const b = parseInt(hex.slice(5, 7), 16);
+      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
     },
     
     getChartTitle() {
@@ -1153,6 +1575,17 @@ export default {
     
     formatDate(dateString) {
       if (!dateString) return '';
+      
+      // Parse date string directly to avoid timezone issues
+      // Dates from DB are in YYYY-MM-DD format
+      if (typeof dateString === 'string' && dateString.match(/^\d{4}-\d{2}-\d{2}/)) {
+        const [year, month, day] = dateString.split('-');
+        // Create date in local timezone (not UTC) to avoid day shift
+        const date = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
+        return date.toLocaleDateString();
+      }
+      
+      // Fallback for other date formats
       const date = new Date(dateString);
       return date.toLocaleDateString();
     },
@@ -1401,6 +1834,12 @@ export default {
   margin-bottom: 16px;
 }
 
+.loading-detail {
+  margin-top: 8px;
+  font-size: 14px;
+  color: rgba(0, 0, 0, 0.6);
+}
+
 .loading-spinner.small {
   width: 20px;
   height: 20px;
@@ -1536,6 +1975,122 @@ export default {
   color: rgba(255, 255, 255, 0.7);
   font-size: 12px;
   font-weight: 500;
+}
+
+.max-plants-warning {
+  display: block;
+  margin-top: 4px;
+  color: #ffd700;
+  font-size: 11px;
+  font-style: italic;
+}
+
+.plant-selector-container {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plant-select-dropdown {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 6px;
+  font-size: 14px;
+  background: rgba(255, 255, 255, 0.1);
+  color: white;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  cursor: pointer;
+}
+
+.plant-select-dropdown:focus {
+  outline: none;
+  border-color: #4ade80;
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.1);
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.plant-select-dropdown:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.plant-select-dropdown option {
+  background: #333;
+  color: white;
+}
+
+.selected-plants-list {
+  margin-top: 12px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.selected-plants-header {
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.8);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.selected-plant-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  border-left: 3px solid #4ade80;
+  transition: background 0.2s ease;
+}
+
+.selected-plant-item:last-child {
+  margin-bottom: 0;
+}
+
+.selected-plant-item:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.plant-name {
+  color: white;
+  font-size: 14px;
+  font-weight: 500;
+  flex: 1;
+}
+
+.remove-plant-btn {
+  background: rgba(239, 68, 68, 0.2);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #ef4444;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.remove-plant-btn:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.3);
+  border-color: rgba(239, 68, 68, 0.6);
+  transform: scale(1.1);
+}
+
+.remove-plant-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .texture-description,

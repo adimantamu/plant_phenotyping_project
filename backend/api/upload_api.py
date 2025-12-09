@@ -159,7 +159,33 @@ async def upload_raw_files(
         files_processed = sum(1 for r in processing_results if r.get('success'))
         files_failed_processing = len(processing_results) - files_processed
         
+        # If all files failed processing, delete them from S3
+        if files_processed == 0 and files_uploaded > 0:
+            logger.warning(f"All {files_uploaded} file(s) failed processing. Cleaning up uploaded files from S3.")
+            s3 = get_s3_client()
+            for file_info in uploaded_files:
+                try:
+                    s3.delete_object(Bucket=S3_BUCKET, Key=file_info['s3_key'])
+                    logger.info(f"Deleted failed file from S3: {file_info['s3_key']}")
+                except Exception as e:
+                    logger.error(f"Failed to delete {file_info['s3_key']} from S3: {e}")
+        
         # Build response
+        if files_processed == 0 and files_uploaded > 0:
+            result = {
+                "message": f"Upload failed: All {files_uploaded} file(s) failed during analysis. Files have been removed from storage.",
+                "files_uploaded": files_uploaded,
+                "files_failed_upload": files_failed_upload,
+                "files_processed": files_processed,
+                "files_failed_processing": files_failed_processing,
+                "total_files": total_files,
+                "uploaded_files": uploaded_files,
+                "processing_results": processing_results,
+                "all_processing_failed": True
+            }
+            # Return 200 so frontend can access the response data
+            return JSONResponse(content=result, status_code=200)
+        
         result = {
             "message": f"Upload and analysis complete! Processed {files_processed} of {files_uploaded} file(s)",
             "files_uploaded": files_uploaded,

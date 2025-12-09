@@ -6,7 +6,9 @@
         <div v-if="!selectedChartType && !isInitialLoading" class="plot-placeholder">
           <p>Select a chart type from the panel on the right to display data</p>
         </div>
-        <div v-else id="plotly-chart" class="plotly-container"></div>
+        <div v-else>
+          <div id="plotly-chart" class="plotly-container"></div>
+        </div>
         
         <!-- Loading Overlay -->
         <div v-if="isLoading || isInitialLoading" class="loading-overlay">
@@ -19,6 +21,7 @@
             <div class="loader"></div>
           </div>
         </div>
+
       </div>
 
       <!-- Selection Pane (Right) -->
@@ -51,6 +54,16 @@
               {{ species }}
             </option>
           </select>
+        </div>
+
+        <div v-if="selectedChartType && plotInstance" class="download-section">
+          <button 
+            @click="downloadChart" 
+            class="download-button"
+            title="Download chart as PNG"
+          >
+            Download Chart
+          </button>
         </div>
 
         <!-- <div v-if="isLoading" class="loading-message">
@@ -185,9 +198,49 @@ export default {
       if (plotElement) {
         try {
           Plotly.purge(plotElement);
+          this.plotInstance = null;
         } catch (error) {
           console.warn('Error clearing chart:', error);
         }
+      }
+    },
+    
+    async downloadChart() {
+      if (!this.plotInstance) {
+        console.warn('No chart instance available for download');
+        return;
+      }
+      
+      const plotElement = document.getElementById('plotly-chart');
+      if (!plotElement) {
+        console.warn('Plot element not found');
+        return;
+      }
+      
+      // Temporarily set white background for download
+      await Plotly.relayout(plotElement, {
+        'paper_bgcolor': 'white'
+      });
+      
+      // Wait a moment for the layout to update
+      await new Promise(resolve => setTimeout(resolve, 100));
+      
+      const chartName = this.getChartTypeName(this.selectedChartType).replace(/\s+/g, '_');
+      const filename = `${chartName}_${new Date().toISOString().split('T')[0]}.png`;
+      
+      try {
+        // Download with white background
+        await Plotly.downloadImage(plotElement, {
+          format: 'png',
+          width: 1200,
+          height: 900,
+          filename: filename
+        });
+      } finally {
+        // Always restore original transparent background
+        await Plotly.relayout(plotElement, {
+          'paper_bgcolor': 'rgba(0,0,0,0)'
+        });
       }
     },
     
@@ -302,7 +355,14 @@ export default {
       }];
       
       const layout = {
-        title: this.getCorrelationTitle(type),
+        title: {
+          text: `<u>${this.getCorrelationTitle(type)}</u>`,
+          font: { 
+            size: 24,
+            color: 'black',
+            family: 'Arial, sans-serif'
+          }
+        },
         width: 1000,
         height: 800,
         paper_bgcolor: 'rgba(0,0,0,0)',
@@ -312,7 +372,9 @@ export default {
         yaxis: { showticklabels: false }
       };
       
-      Plotly.newPlot('plotly-chart', data, layout, { responsive: true });
+      Plotly.newPlot('plotly-chart', data, layout, { responsive: true }).then(() => {
+        this.plotInstance = document.getElementById('plotly-chart');
+      });
     },
     
     getCorrelationTitle(type) {
@@ -407,7 +469,14 @@ export default {
       ];
       
       const layout = {
-        title: 'Nested Pie Chart: Mutation Groups & Feature Categories',
+        title: {
+          text: '<u>Nested Pie Chart: Mutation Groups & Feature Categories</u>',
+          font: { 
+            size: 24,
+            color: 'black',
+            family: 'Arial, sans-serif'
+          }
+        },
         width: 1000,
         height: 800,
         paper_bgcolor: 'rgba(0,0,0,0)',
@@ -416,7 +485,9 @@ export default {
         showlegend: true
       };
       
-      Plotly.newPlot('plotly-chart', data, layout, { responsive: true });
+      Plotly.newPlot('plotly-chart', data, layout, { responsive: true }).then(() => {
+        this.plotInstance = document.getElementById('plotly-chart');
+      });
     },
     
     renderSideBySidePieCharts() {
@@ -470,7 +541,14 @@ export default {
       ];
       
       const layout = {
-        title: 'Side-by-Side Pie Charts',
+        title: {
+          text: '<u>Side-by-Side Pie Charts</u>',
+          font: { 
+            size: 24,
+            color: 'black',
+            family: 'Arial, sans-serif'
+          }
+        },
         width: 1000,
         height: 800,
         paper_bgcolor: 'rgba(0,0,0,0)',
@@ -479,7 +557,9 @@ export default {
         showlegend: true
       };
       
-      Plotly.newPlot('plotly-chart', data, layout, { responsive: true });
+      Plotly.newPlot('plotly-chart', data, layout, { responsive: true }).then(() => {
+        this.plotInstance = document.getElementById('plotly-chart');
+      });
     },
     
     renderViolinPlots() {
@@ -529,7 +609,14 @@ export default {
       });
       
       const layout = {
-        title: 'Feature Distributions by Mutation Group — Multi-Date',
+        title: {
+          text: '<u>Feature Distributions by Mutation Group — Multi-Date</u>',
+          font: { 
+            size: 24,
+            color: 'black',
+            family: 'Arial, sans-serif'
+          }
+        },
         width: 1000,
         height: 800,
         paper_bgcolor: 'rgba(0,0,0,0)',
@@ -541,7 +628,9 @@ export default {
         violingroupgap: 0
       };
       
-      Plotly.newPlot('plotly-chart', traces, layout, { responsive: true });
+      Plotly.newPlot('plotly-chart', traces, layout, { responsive: true }).then(() => {
+        this.plotInstance = document.getElementById('plotly-chart');
+      });
     },
     
     renderBoxplots() {
@@ -585,7 +674,14 @@ export default {
       });
       
       const layout = {
-        title: 'Feature Analysis by Mutation Groups — Multi-Date',
+        title: {
+          text: '<u>Feature Analysis by Mutation Groups — Multi-Date</u>',
+          font: { 
+            size: 24,
+            color: 'black',
+            family: 'Arial, sans-serif'
+          }
+        },
         width: 1000,
         height: 800,
         paper_bgcolor: 'rgba(0,0,0,0)',
@@ -596,7 +692,9 @@ export default {
         boxmode: 'group'
       };
       
-      Plotly.newPlot('plotly-chart', traces, layout, { responsive: true });
+      Plotly.newPlot('plotly-chart', traces, layout, { responsive: true }).then(() => {
+        this.plotInstance = document.getElementById('plotly-chart');
+      });
     },
     
     async renderPCA2D() {
@@ -655,7 +753,14 @@ export default {
         });
         
         const layout = {
-          title: 'PCA 2D — Multi-Date',
+          title: {
+            text: '<u>PCA 2D — Multi-Date</u>',
+            font: { 
+              size: 24,
+              color: 'black',
+              family: 'Arial, sans-serif'
+            }
+          },
           width: 1000,
           height: 800,
           paper_bgcolor: 'rgba(0,0,0,0)',
@@ -679,7 +784,9 @@ export default {
         };
         
         await this.$nextTick();
-        Plotly.newPlot('plotly-chart', traces, layout, { responsive: true });
+        Plotly.newPlot('plotly-chart', traces, layout, { responsive: true }).then(() => {
+          this.plotInstance = document.getElementById('plotly-chart');
+        });
       } catch (error) {
         console.error('Error rendering PCA 2D:', error);
         this.errorMessage = `Error rendering PCA 2D: ${error.message}`;
@@ -744,7 +851,14 @@ export default {
         });
         
         const layout = {
-          title: 'PCA 3D — Multi-Date',
+          title: {
+            text: '<u>PCA 3D — Multi-Date</u>',
+            font: { 
+              size: 24,
+              color: 'black',
+              family: 'Arial, sans-serif'
+            }
+          },
           width: 1000,
           height: 800,
           paper_bgcolor: 'rgba(0,0,0,0)',
@@ -763,7 +877,9 @@ export default {
         };
         
         await this.$nextTick();
-        Plotly.newPlot('plotly-chart', traces, layout, { responsive: true });
+        Plotly.newPlot('plotly-chart', traces, layout, { responsive: true }).then(() => {
+          this.plotInstance = document.getElementById('plotly-chart');
+        });
       } catch (error) {
         console.error('Error rendering PCA 3D:', error);
         this.errorMessage = `Error rendering PCA 3D: ${error.message}`;
@@ -775,7 +891,6 @@ export default {
       try {
         const response = await getTSNE(2, this.selectedSpecies || null);
         const data = response.data || [];
-        const explained = response.explained_variance || [0, 0];
         
         if (data.length === 0) {
           this.errorMessage = 'No data available for t-SNE computation';
@@ -827,7 +942,14 @@ export default {
         });
         
         const layout = {
-          title: 't-SNE 2D — Multi-Date',
+          title: {
+            text: '<u>t-SNE 2D — Multi-Date</u>',
+            font: { 
+              size: 24,
+              color: 'black',
+              family: 'Arial, sans-serif'
+            }
+          },
           width: 1000,
           height: 800,
           paper_bgcolor: 'rgba(0,0,0,0)',
@@ -851,7 +973,9 @@ export default {
         };
         
         await this.$nextTick();
-        Plotly.newPlot('plotly-chart', traces, layout, { responsive: true });
+        Plotly.newPlot('plotly-chart', traces, layout, { responsive: true }).then(() => {
+          this.plotInstance = document.getElementById('plotly-chart');
+        });
       } catch (error) {
         console.error('Error rendering t-SNE 2D:', error);
         this.errorMessage = `Error rendering t-SNE 2D: ${error.message}`;
@@ -863,7 +987,6 @@ export default {
       try {
         const response = await getTSNE(3, this.selectedSpecies || null);
         const data = response.data || [];
-        const explained = response.explained_variance || [0, 0, 0];
         
         if (data.length === 0) {
           this.errorMessage = 'No data available for t-SNE computation';
@@ -916,7 +1039,14 @@ export default {
         });
         
         const layout = {
-          title: 't-SNE 3D — Multi-Date',
+          title: {
+            text: '<u>t-SNE 3D — Multi-Date</u>',
+            font: { 
+              size: 24,
+              color: 'black',
+              family: 'Arial, sans-serif'
+            }
+          },
           width: 1000,
           height: 800,
           paper_bgcolor: 'rgba(0,0,0,0)',
@@ -935,7 +1065,9 @@ export default {
         };
         
         await this.$nextTick();
-        Plotly.newPlot('plotly-chart', traces, layout, { responsive: true });
+        Plotly.newPlot('plotly-chart', traces, layout, { responsive: true }).then(() => {
+          this.plotInstance = document.getElementById('plotly-chart');
+        });
       } catch (error) {
         console.error('Error rendering t-SNE 3D:', error);
         this.errorMessage = `Error rendering t-SNE 3D: ${error.message}`;
@@ -976,6 +1108,37 @@ export default {
   color: rgba(0, 0, 0, 0.7);
   font-size: 18px;
   font-weight: 900;
+}
+
+.download-section {
+  margin-top: 50px;
+  margin-bottom: 20px;
+}
+
+.download-button {
+  width: 100%;
+  padding: 15px 25px;
+  background: #4ade80;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+}
+
+.download-button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 12px rgba(74, 222, 128, 0.3);
+  background: #22c55e;
+}
+
+.download-button:active {
+  transform: translateY(0);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  background: #16a34a;
 }
 
 .plotly-container {
@@ -1137,4 +1300,5 @@ export default {
     19px 19px  0 5px, 38px 19px  0 0px, 57px 19px  0 0px}
 }
 </style>
+
 
