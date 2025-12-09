@@ -1,6 +1,7 @@
 # database.py
 import os
 import sys
+from pathlib import Path
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
 
@@ -14,12 +15,17 @@ from models import Base
 # For local development, you might use SQLite:
 # SQLALCHEMY_DATABASE_URL = "sqlite:///./sql_app.db"
 
+# Resolve repository root (two levels up from this file)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_SQLITE_PATH = PROJECT_ROOT / "local_plant_dev.db"
+DEFAULT_SQLITE_URL = "sqlite:///" + DEFAULT_SQLITE_PATH.as_posix()
+
 # For MySQL (local or RDS):
 # Replace placeholders with your actual MySQL credentials and endpoint
 # It's BEST PRACTICE to use environment variables for these sensitive details
 SQLALCHEMY_DATABASE_URL = os.environ.get(
     "DB_DEV_CONNECTION_STRING",
-    "mysql+pymysql://dev_user:dev_password@mysql_app_dev:3306/plant_dev_db"
+    DEFAULT_SQLITE_URL  # Default to project-root SQLite for local development
 )
 
 # Note: MySQL DateTime columns don't store timezone info

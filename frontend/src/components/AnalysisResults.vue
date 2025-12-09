@@ -6,7 +6,8 @@
       <!-- No results state -->
       <div v-if="!results" class="no-results">
         <div class="no-results-message">
-          <h4>No Results Available</h4>
+          <h4>Selected: {{ species }}</h4>
+          <!-- <h4>No Results Available</h4> -->
           <p>Please run an analysis to see results here.</p>
         </div>
       </div>
@@ -41,13 +42,13 @@
               <div v-if="mainImages_DB.length">
                 <div class="image-grid">
                   <div v-for="img in mainImages_DB" :key="img.label" class="image-item">
-                    <h4 class="image-title">{{ img.label }} Image</h4>
                     <img 
                       :src="img.url" 
                       :alt="img.label" 
                       class="result-image clickable" 
                       @click="openImageModal(img)"
                     />
+                    <h4 class="image-title">{{ img.label.replace(/Image/gi, '').trim() }}</h4>
                   </div>
                 </div>
               </div>
@@ -69,13 +70,13 @@
               <div v-if="textureImages_DB.length">
                 <div class="image-grid">
                   <div v-for="img in textureImages_DB" :key="img.label" class="image-item">
-                    <h4 class="image-title">{{ img.label }}</h4>
                     <img 
                       :src="img.url" 
                       :alt="img.label" 
                       class="result-image clickable" 
                       @click="openImageModal(img)"
                     />
+                    <h4 class="image-title">{{ img.label.replace(/Image/gi, '').trim() }}</h4>
                   </div>
                 </div>
               </div>
@@ -96,13 +97,13 @@
               <div v-if="vegetationIndicesImages_DB.length">
                 <div class="image-grid">
                   <div v-for="img in vegetationIndicesImages_DB" :key="img.label" class="image-item">
-                    <h4 class="image-title">{{ img.label }}</h4>
                     <img 
                       :src="img.url" 
                       :alt="img.label" 
                       class="result-image clickable" 
                       @click="openImageModal(img)"
                     />
+                    <h4 class="image-title">{{ img.label.replace(/Image/gi, '').trim() }}</h4>
                   </div>
                 </div>
               </div>
@@ -123,7 +124,6 @@
               <div v-if="morphologicalImages.length">
                 <div class="image-grid">
                   <div v-for="img in morphologicalImages" :key="img.label" class="image-item">
-                    <h4 class="image-title">{{ img.label }}</h4>
                     <img 
                       :src="img.url" 
                       :alt="img.label" 
@@ -132,10 +132,7 @@
                       @error="handleImageError($event, img.key)"
                       @load="img.loaded = true"
                     />
-                    <div v-if="!img.loaded" class="image-loading">
-                      <div class="loading-spinner"></div>
-                      <p>Loading...</p>
-                    </div>
+                    <h4 class="image-title">{{ img.label.replace(/Image/gi, '').trim() }}</h4>
                   </div>
                 </div>
               </div>
@@ -284,6 +281,11 @@
                 :analysis-date="analysisDate"
               />
             </div>
+
+            <!-- Charts Tab -->
+            <div v-else-if="activeTab === 8" class="tab-panel charts-tab">
+              <ChartsView />
+            </div>
           </div>
         </div>
       </div>
@@ -313,11 +315,14 @@
 
 <script>
 import PlantTimeline from './PlantTimeline.vue';
+import ChartsView from './ChartsView.vue';
+import { downloadImagesZip } from '@/api.js';
 
 export default {
   name: 'AnalysisResults',
   components: {
-    PlantTimeline
+    PlantTimeline,
+    ChartsView
   },
   props: {
     // Basic props
@@ -349,11 +354,6 @@ export default {
     },
     
     showStatus: {
-      type: Boolean,
-      default: true
-    },
-    
-    showCharts: {
       type: Boolean,
       default: true
     }
@@ -393,7 +393,8 @@ export default {
         { label: 'Vegetation Indices Table', key: 'veg-indices-table' },
         { label: 'Texture Features Table', key: 'texture-features-table' },
         { label: 'Morphological Features Table', key: 'morphological-features-table' },
-        { label: 'Plant Timeline', key: 'plant-timeline' }
+        { label: 'Plant Timeline', key: 'plant-timeline' },
+        { label: 'Charts', key: 'charts' }
       ],
       
       // Loading states
@@ -539,26 +540,15 @@ export default {
     },
     
     morphologicalImages() {
-      if (!this.results || !this.plantId || !this.analysisDate) {
-        console.log('morphologicalImages: missing required data');
+      if (!this.results || !this.results.morphologyImages) {
+        console.log('morphologicalImages_DB: no results or morphologyImages');
         return [];
       }
       
-      // Get the species name from props
-      const speciesName = this.species;
-      const plantId = this.getDisplayText(this.plantId);
-      const dateStr = this.getDisplayText(this.analysisDate);
-      
-      if (!speciesName || !plantId || !dateStr) {
-        console.log('morphologicalImages: missing species, plantId, or date');
-        return [];
-      }
-      
-      // Construct the S3 base path for morphological images
-      const s3BaseUrl = process.env.VUE_APP_S3_BASE_URL || 'https://your-s3-bucket.s3.amazonaws.com';
-      const basePath = `${s3BaseUrl}/results/${speciesName}_results/timeline_images/${plantId}/morphology/${dateStr}`;
-      
-      // Define the expected morphological image types based on morphology.py output
+      console.log('morphologicalImages computed - results:', this.results);
+      const backendMap = this.results.morphologyImages || {};
+
+      // Define the expected morphological image types (fixed order/labels)
       const morphologicalImageTypes = [
         'skeleton',
         'branch_pts', 
@@ -579,18 +569,24 @@ export default {
         'pruned_10'
       ];
       
-      // Create image objects for each expected type
-      const images = morphologicalImageTypes.map(type => ({
-        label: type.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
-        key: type,
-        url: `${basePath}/${type}.png`,
-        loaded: false
-      }));
+      // Build only images that the backend actually provided
+      const dbImages = morphologicalImageTypes
+        .filter(type => backendMap[type])
+        .map(type => ({
+          label: type.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+          key: type,
+          url: backendMap[type],
+          loaded: false
+        }));
       
-      console.log(`morphologicalImages: generated ${images.length} image URLs for ${plantId} on ${dateStr}`);
-      console.log(`morphologicalImages: base path: ${basePath}`);
-      
-      return images;
+      console.log(`morphologicalImages_DB: found ${dbImages.length} morphology images`);
+      if (dbImages.length > 0) {
+        console.log('morphologicalImages_DB: sample found:', dbImages.slice(0, 5).map(img => img.label));
+      } else {
+        console.log('morphologicalImages_DB: no morphology images found');
+        console.log('morphologicalImages_DB: available keys:', Object.keys(backendMap));
+      }
+      return dbImages;
     },
     
     vegetationIndicesImages() {
@@ -857,7 +853,6 @@ export default {
       return items;
     },
     
-    
 
   },
   
@@ -929,64 +924,117 @@ export default {
     },
     
 
-    // Download all images for a specific type
-    downloadAllImages() {
-      // let images = [];
-      
-      // if (type === 'main') {
-      //   images = this.mainImages;
-      // } else if (type === 'texture') {
-      //   images = this.textureImages;
-      // } else if (type === 'vegetation') {
-      //   images = this.availableVegIndexImages;
-      // }
-      
-      // if (images.length === 0) {
-      //   alert('No images to download for this type.');
-      //   return;
-      // }
+    // Download a single image
+    async downloadImage(image) {
+      if (!image || !image.url) {
+        console.error('Invalid image object:', image);
+        return;
+      }
 
-      // const zip = new JSZip();
-      // const promises = images.map(async (img, index) => {
-      //   try {
-      //     const response = await fetch(img.url);
-      //     if (!response.ok) {
-      //       throw new Error(`Failed to fetch ${img.label}`);
-      //     }
-      //     const blob = await response.blob();
-      //     const name = img.label.replace(/[^a-zA-Z0-9]/g, '_'); // Clean up label for filename
-      //     return zip.file(`${name}.png`, blob);
-      //   } catch (error) {
-      //     console.error(`Error downloading ${img.label}:`, error);
-      //     return null;
-      //   }
-      // });
-
-      // Promise.all(promises).then(() => {
-      //   zip.generateAsync({ type: "blob" }).then(function(blob) {
-      //     const url = window.URL.createObjectURL(blob);
-      //     const a = document.createElement('a');
-      //     a.href = url;
-      //     a.download = `${type}_images.zip`;
-      //     a.click();
-      //     window.URL.revokeObjectURL(url);
-      //   });
-      // }).catch(error => {
-      //   console.error('Error creating zip file:', error);
-      //   alert('Error creating download file. Please try again.');
-      // });
-    },
-
-    downloadModalImage() {
-      if (this.selectedImage && this.selectedImage.url) {
+      try {
+        // Try to fetch the image as a blob to handle CORS issues
+        const response = await fetch(image.url);
+        if (!response.ok) {
+          throw new Error(`Failed to fetch image: ${response.statusText}`);
+        }
+        const blob = await response.blob();
+        const blobUrl = window.URL.createObjectURL(blob);
+        
+        // Create a temporary anchor element to trigger download
         const a = document.createElement('a');
-        a.href = this.selectedImage.url;
-        a.download = `${this.selectedImage.label.replace(/[^a-zA-Z0-9]/g, '_')}.png`; // Default to .png
+        a.href = blobUrl;
+        a.download = `${(image.label || 'image').replace(/[^a-zA-Z0-9]/g, '_')}.png`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
+        
+        // Clean up the blob URL
+        window.URL.revokeObjectURL(blobUrl);
+      } catch (error) {
+        console.error('Error downloading image:', error);
+        // Fallback: try direct download or open in new tab
+        try {
+          const a = document.createElement('a');
+          a.href = image.url;
+          a.download = `${(image.label || 'image').replace(/[^a-zA-Z0-9]/g, '_')}.png`;
+          a.target = '_blank';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        } catch (fallbackError) {
+          console.error('Fallback download also failed:', fallbackError);
+          // Last resort: open in new tab
+          window.open(image.url, '_blank');
+        }
       }
     },
+
+    // Download all images for the current tab as a zip file
+    async downloadAllImages() {
+      let images = [];
+      let tabName = '';
+
+      // Get images based on active tab
+      if (this.activeTab === 0) {
+        images = this.mainImages_DB;
+        tabName = 'main_images';
+      } else if (this.activeTab === 1) {
+        images = this.textureImages_DB;
+        tabName = 'texture_images';
+      } else if (this.activeTab === 2) {
+        images = this.vegetationIndicesImages_DB;
+        tabName = 'vegetation_indices_images';
+      } else if (this.activeTab === 3) {
+        images = this.morphologicalImages;
+        tabName = 'morphological_images';
+      }
+
+      if (images.length === 0) {
+        alert('No images available to download.');
+        return;
+      }
+
+      console.log(`Starting download of ${images.length} images for ${tabName}`);
+
+      try {
+        // Extract image URLs
+        const imageUrls = images
+          .filter(img => img && img.url)
+          .map(img => img.url);
+        
+        if (imageUrls.length === 0) {
+          alert('No valid image URLs found.');
+          return;
+        }
+
+        console.log(`Requesting zip from backend for ${imageUrls.length} images...`);
+        
+        // Call backend endpoint to create and download zip
+        const zipBlob = await downloadImagesZip(imageUrls, tabName);
+        
+        // Download the zip file
+        const url = window.URL.createObjectURL(zipBlob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${tabName}_${new Date().getTime()}.zip`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.URL.revokeObjectURL(url);
+        
+        console.log(`✓ Successfully downloaded zip with ${imageUrls.length} images!`);
+      } catch (error) {
+        console.error('Error downloading zip file:', error);
+        alert(`Error downloading images: ${error.message}. Please check the console for details.`);
+      }
+    },
+
+    async downloadModalImage() {
+      if (this.selectedImage && this.selectedImage.url) {
+        await this.downloadImage(this.selectedImage);
+      }
+    },
+    
     
     handleImageError(event, imageType) {
       // Handle image loading errors for morphological images
@@ -1260,22 +1308,28 @@ export default {
 }
 
 .image-item {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(0, 0, 0, 0.25);
   border-radius: 8px;
   padding: 16px;
   text-align: center;
+  display: flex;
+  flex-direction: column;
 }
 
 .image-title {
   color: white;
-  margin-top: 0px;
-  margin-bottom: 12px;
+  margin-top: 12px;
+  margin-bottom: 0px;
   font-size: 16px;
   font-weight: 600;
   text-decoration: underline;
   text-decoration-color: rgb(255, 255, 255);
   text-underline-offset: 8px;
   text-decoration-thickness: 4px;
+  display: inline-block;
+  width: fit-content;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 .result-image {
@@ -1375,59 +1429,107 @@ export default {
   border-color: #333333;
 }
 
-/* Table Styles - More solid background and bolder text */
+/* Table Styles - Professional design */
 .table-container {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+  backdrop-filter: blur(10px);
 }
 
 .data-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   color: white;
   font-size: 14px;
+  font-weight: bold;
   text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
-  border: 1px solid rgba(255, 255, 255, 0.3);
 }
 
 .data-table th { 
-  background: rgba(255, 255, 255, 0.2);
-  padding: 12px 8px;
+  background: #500000;
+  padding: 16px 12px;
   text-align: center;
-  font-weight: 700;
-  border: 1px solid rgba(255, 255, 255, 0.3);
+  font-weight: bold;
+  font-size: 15px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  border-bottom: 2px solid rgba(255, 255, 255, 0.3);
   position: relative;
-  font-size: 22px;
+  white-space: nowrap;
+  color: white;
+}
+
+.data-table th:not(:last-child) {
+  border-right: 1px solid rgba(0, 31, 63, 0.5);
 }
 
 .data-table td {
-  padding: 10px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  font-weight: 600;
-  font-size: 18px;
+  padding: 14px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  font-weight: bold;
+  font-size: 14px;
+  text-align: center;
+  transition: all 0.2s ease;
+  color: white;
 }
 
-.data-table tr:hover {
-  background: rgba(255, 255, 255, 0.1);
+.data-table td:not(:last-child) {
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.data-table tbody tr {
+  transition: all 0.2s ease;
+}
+
+.data-table tbody tr:nth-child(even) {
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.data-table tbody tr:nth-child(odd) {
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.data-table tbody tr:hover {
+  background: rgba(0, 0, 0, 0.4);
+  transform: scale(1.001);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+.data-table tbody tr:hover td {
+  color: rgba(255, 255, 255, 0.95);
+}
+
+.data-table tbody tr:last-child td {
+  border-bottom: none;
 }
 
 .sortable-header {
   cursor: pointer;
   user-select: none;
-  transition: background 0.2s ease;
+  transition: all 0.2s ease;
   text-align: center;
+  position: relative;
 }
 
 .sortable-header:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: #003366;
+}
+
+.sortable-header:active {
+  transform: scale(0.98);
 }
 
 .sort-indicator {
-  margin-left: 4px;
+  margin-left: 6px;
   font-weight: bold;
   color: #4ade80;
+  font-size: 12px;
+  display: inline-block;
+  transition: transform 0.2s ease;
 }
 
 .no-data-message {
@@ -1707,5 +1809,132 @@ export default {
 .image-error p {
   margin: 0;
   font-size: 14px;
+}
+
+/* Charts Tab Styles */
+.charts-tab {
+  color: white;
+}
+
+.charts-container {
+  padding: 20px 0;
+}
+
+.charts-section {
+  margin-bottom: 60px;
+}
+
+.charts-section:last-child {
+  margin-bottom: 0;
+}
+
+.section-title {
+  color: white;
+  font-size: 32px;
+  font-weight: 700;
+  margin-bottom: 30px;
+  text-align: center;
+  text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
+  border-bottom: 3px solid rgba(255, 255, 255, 0.3);
+  padding-bottom: 15px;
+}
+
+.correlation-charts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 30px;
+  margin-top: 30px;
+}
+
+.chart-item {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 20px;
+  text-align: center;
+  max-width: 300px;  /* Increased from 500px - adjust as needed */
+  flex: 1 1 450px;    /* Increased from 400px - adjust as needed */
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+
+.chart-item:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+}
+
+.chart-title {
+  color: white;
+  font-size: 18px;
+  font-weight: 600;
+  margin-bottom: 15px;
+  text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.chart-image {
+  max-width: 75%;
+  width: 550px;        /* Fixed width for correlation charts - adjust as needed */
+  height: auto;         /* Maintains aspect ratio */
+  border-radius: 8px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.chart-image.clickable {
+  cursor: pointer;
+}
+
+.chart-image.clickable:hover {
+  transform: scale(1.05);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+}
+
+.remaining-plots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));  /* Increased from 300px - adjust as needed */
+  gap: 25px;
+  margin-top: 30px;
+}
+
+.plot-item {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 20px;
+  text-align: center;
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+
+.plot-item:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+}
+
+.plot-title {
+  color: white;
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: 15px;
+  text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.plot-image {
+  max-width: 100%;
+  width: 450px;         /* Fixed width for remaining plots - adjust as needed */
+  height: auto;         /* Maintains aspect ratio */
+  border-radius: 8px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.plot-image.clickable {
+  cursor: pointer;
+}
+
+.plot-image.clickable:hover {
+  transform: scale(1.05);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
 }
 </style>

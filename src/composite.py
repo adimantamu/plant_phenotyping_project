@@ -9,17 +9,53 @@ def convert_to_uint8(arr):
 
 
 def process_raw_image(pil_img):
-    # split the 4-band RAW into tiles and stack them
+    """
+    Process raw image for Mullet or other crops.
+    Handles RGB images that might be single-band saved as RGB (like Mullet data).
+    """
+    # Handle RGB images (like Dr. Mullet's dataset) - check if all channels are identical
+    img_arr = np.array(pil_img)
+    
+    # If image is RGB/RGBA, check if it's actually a single-band image saved as RGB
+    if len(img_arr.shape) == 3 and img_arr.shape[2] >= 3:
+        # Check if R, G, B channels are identical (single band saved as RGB)
+        if np.allclose(img_arr[:, :, 0], img_arr[:, :, 1]) and np.allclose(img_arr[:, :, 1], img_arr[:, :, 2]):
+            # Convert to grayscale
+            pil_img = pil_img.convert('L')
+        elif pil_img.mode in ('RGB', 'RGBA', 'P'):
+            # For palette mode or if channels differ, try converting to grayscale
+            pil_img = pil_img.convert('L')
+    
+    # Now process as single-band image - split into 4 quadrants for 4 bands
     d = pil_img.size[0] // 2
-    boxes = [(j, i, j + d, i + d)
-             for i, j in product(range(0, pil_img.height, d),
-                                range(0, pil_img.width,  d))]
-    stack = np.stack([np.array(pil_img.crop(b), float) for b in boxes], axis=-1)
-    # bands come in order: [green, red, red_edge, nir]
-    #green = stack[:, :, 0] 
-    #red = stack[:, :, 1]
-    #red_edge = stack[:, :, 2]
-    #nir = stack[:, :, 3]
+    boxes = [(j, i, j + d, i + d) for i, j in product(range(0, pil_img.height, d), range(0, pil_img.width, d))]
+    
+    # Extract tiles and ensure they're 2D arrays
+    tiles = []
+    for box in boxes:
+        tile = np.array(pil_img.crop(box), dtype=float)
+        # Ensure tile is 2D (height, width)
+        if tile.ndim > 2:
+            # If multi-dimensional, take first channel or convert to grayscale
+            tile = tile[:, :, 0] if tile.ndim == 3 else tile.squeeze()
+        tiles.append(tile)
+    
+    # Stack tiles along a new axis (creates 3D: height, width, 4_bands)
+    stack = np.stack(tiles, axis=-1)
+    
+    # Ensure we have exactly 4 bands
+    if stack.shape[-1] != 4:
+        # If we don't have 4 bands, pad or repeat the last band
+        if stack.shape[-1] < 4:
+            num_missing = 4 - stack.shape[-1]
+            last_band = stack[:, :, -1:]
+            padding = np.repeat(last_band, num_missing, axis=-1)
+            stack = np.concatenate([stack, padding], axis=-1)
+        else:
+            # If more than 4, take first 4
+            stack = stack[:, :, :4]
+    
+    # Split into 4 bands: [green, red, red_edge, nir]
     green, red, red_edge, nir = np.split(stack, 4, axis=-1)
     # build composite using bands: Red, Red-Edge, Green
     # Note: OpenCV expects BGR ordering when saving/displaying.

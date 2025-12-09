@@ -1,82 +1,69 @@
-# upload_api.py
+# upload_api.py - File upload to S3 with automatic analysis processing
 
 import logging
-import sys
 import os
-import json
-from datetime import datetime, date
-from typing import List, Dict, Any
+from typing import List, Dict
 from pathlib import Path
+import asyncio
 
 import boto3
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, HTTPException, UploadFile, File, BackgroundTasks, Query
 from fastapi.responses import JSONResponse
-from sqlalchemy.orm import Session
-from sqlalchemy.exc import IntegrityError
-
-# Add the backend directory to the path for imports
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-
-from db.database import get_db
-from db.models import Plant, ProcessedData, VegetationIndexTimeline, TextureTimeline
-from services.db_service import PlantService, ProcessedDataService, VegetationIndexService, TextureService
 
 logging.basicConfig(
     level=logging.INFO,
-    stream=sys.stdout,
     format="%(levelname)s:%(name)s:%(message)s",
     force=True
 )
 
 logger = logging.getLogger(__name__)
 
-# S3 Configuration
-S3_BUCKET = "plant-analysis-data"
-S3_REGION = "us-east-2"
+# Load environment variables from .env file in root directory
+try:
+    from dotenv import load_dotenv
+    env_file = Path(__file__).parent.parent.parent / '.env'
+    if env_file.exists() and not os.environ.get("AWS_ACCESS_KEY_ID"):
+        load_dotenv(env_file)
+        logger.info(f"upload_api: Loaded environment variables from {env_file}")
+except (ImportError, Exception):
+    pass
+
+# S3 Configuration - load from environment variables
+S3_BUCKET = os.environ.get("S3_BUCKET_NAME", "plant-analysis-data")
+S3_REGION = os.environ.get("AWS_DEFAULT_REGION", os.environ.get("REGION", "us-east-2"))
+AWS_ACCESS_KEY_ID = os.environ.get("AWS_ACCESS_KEY_ID")
+AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY")
 
 router = APIRouter()
 
-def get_species_from_filename(filename: str) -> str:
-    """
-    Extract species from filename.
-    Examples:
-    - "Sorghum_dataset" -> "Sorghum"
-    - "Sorghum_results" -> "Sorghum"
-    """
-    if "_dataset" in filename:
-        return filename.replace("_dataset", "")
-    elif "_results" in filename:
-        return filename.replace("_results", "")
+def get_s3_client():
+    """Create and return an S3 client with credentials from environment."""
+    if AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY:
+        return boto3.client(
+            's3',
+            region_name=S3_REGION,
+            aws_access_key_id=AWS_ACCESS_KEY_ID,
+            aws_secret_access_key=AWS_SECRET_ACCESS_KEY
+        )
     else:
-        # If no suffix found, assume the whole name is the species
-        return filename
-
-def create_or_update_plant(db: Session, plant_id: str, species: str, capture_date: date) -> Plant:
-    """
-    Create a new plant entry or update existing one with new capture date.
-    """
-    try:
-        return PlantService.create_or_update_plant(db, plant_id, species, capture_date)
-    except IntegrityError as e:
-        raise HTTPException(status_code=400, detail=f"Database error: {str(e)}")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+        # Fallback to default credential chain
+        logger.warning("AWS credentials not found in environment, using default credential chain")
+        return boto3.client('s3', region_name=S3_REGION)
 
 async def upload_file_to_s3(file: UploadFile, s3_key: str) -> bool:
-    """Upload a file to S3."""
+    """Upload a file to S3. Returns True if successful, False otherwise."""
     try:
-        s3 = boto3.client('s3', region_name='us-east-2')
+        s3 = get_s3_client()
         
         # Read file content
         content = await file.read()
         
         # Upload to S3
         s3.put_object(
-            Bucket="plant-analysis-data",
+            Bucket=S3_BUCKET,
             Key=s3_key,
             Body=content,
-            ContentType=file.content_type
+            ContentType=file.content_type or 'application/octet-stream'
         )
         
         logger.info(f"Successfully uploaded {file.filename} to S3: {s3_key}")
@@ -86,140 +73,140 @@ async def upload_file_to_s3(file: UploadFile, s3_key: str) -> bool:
         logger.error(f"Failed to upload {file.filename} to S3: {e}")
         return False
 
-def process_raw_files_upload(db: Session, species: str, files_info: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """
-    Process raw files upload and create database entries.
-    """
-    try:
-        processed_plants = set()
-        total_files = 0
-        
-        for file_info in files_info:
-            file_path = file_info['path']
-            file_size = file_info['size']
-            
-            # Parse path: Sorghum_dataset/{date}/{plant_id}/{plant_id}_frame#.tiff
-            path_parts = file_path.split('/')
-            if len(path_parts) < 4:
-                logger.warning(f"Invalid file path format: {file_path}")
-                continue
-                
-            try:
-                capture_date = datetime.strptime(path_parts[1], '%Y-%m-%d').date()
-                plant_id = path_parts[2]
-                filename = path_parts[3]
-                
-                # Create or update plant in database
-                plant = create_or_update_plant(db, plant_id, species, capture_date)
-                processed_plants.add(plant_id)
-                total_files += 1
-                
-                logger.info(f"Processed raw file: {file_path} for plant {plant_id} on {capture_date}")
-                
-            except ValueError as e:
-                logger.error(f"Invalid date format in path {file_path}: {e}")
-                continue
-            except Exception as e:
-                logger.error(f"Error processing file {file_path}: {e}")
-                continue
-        
-        return {
-            "message": "Raw files upload processed successfully",
-            "species": species,
-            "plants_processed": len(processed_plants),
-            "total_files": total_files,
-            "plant_ids": list(processed_plants)
-        }
-        
-    except Exception as e:
-        logger.error(f"Error in process_raw_files_upload: {e}")
-        raise HTTPException(status_code=500, detail=f"Error processing raw files: {str(e)}")
-
-def process_result_files_upload(db: Session, species: str, files_info: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """
-    Process result files upload and save data to database.
-    """
-    try:
-        processed_plants = set()
-        total_files = 0
-        
-        for file_info in files_info:
-            file_path = file_info['path']
-            file_size = file_info['size']
-            
-            # Parse path: Sorghum_results/{plant_id}/{date}/{plant_id}_frame#_result.json
-            path_parts = file_path.split('/')
-            if len(path_parts) < 4:
-                logger.warning(f"Invalid result file path format: {file_path}")
-                continue
-                
-            try:
-                plant_id = path_parts[1]
-                capture_date = datetime.strptime(path_parts[2], '%Y-%m-%d').date()
-                filename = path_parts[3]
-                
-                # Create or update plant in database
-                plant = create_or_update_plant(db, plant_id, species, capture_date)
-                processed_plants.add(plant_id)
-                total_files += 1
-                
-                logger.info(f"Processed result file: {file_path} for plant {plant_id} on {capture_date}")
-                
-            except ValueError as e:
-                logger.error(f"Invalid date format in path {file_path}: {e}")
-                continue
-            except Exception as e:
-                logger.error(f"Error processing result file {file_path}: {e}")
-                continue
-        
-        return {
-            "message": "Result files upload processed successfully",
-            "species": species,
-            "plants_processed": len(processed_plants),
-            "total_files": total_files,
-            "plant_ids": list(processed_plants)
-        }
-        
-    except Exception as e:
-        logger.error(f"Error in process_result_files_upload: {e}")
-        raise HTTPException(status_code=500, detail=f"Error processing result files: {str(e)}")
-
 @router.post("/upload/raw-files")
 async def upload_raw_files(
-    files: List[UploadFile] = File(...)
+    files: List[UploadFile] = File(...),
+    segmentation_method: str = Query("sam3", description="Segmentation method: 'sam3' (default) or 'rmbg'")
 ):
     """
-    Upload raw plant image files.
+    Upload raw plant image files to S3 and trigger analysis pipeline.
     
-    Expected file structure: Sorghum_dataset/{date}/{plant_id}/{plant_id}_frame#.tiff
+    Process:
+    1. Upload files to S3 in 'Uploaded files' folder
+    2. Trigger analysis pipeline for each file
+    3. Save results to crop-specific folders nested under Uploaded_results:
+       'results/Uploaded_results/{Species}_results/...'
+    4. Save data to database using species parsed from filename
     
-    If species is not provided, it will be extracted from the first filename.
+    Args:
+        files: List of image files to upload
+        segmentation_method: Segmentation method to use ("sam3" or "rmbg"). Default is "sam3".
+    
+    Returns upload status and processing status.
     """
     try:
         if not files:
             raise HTTPException(status_code=400, detail="No files provided")
         
-        # Extract species from first filename 
-        first_filename = files[0].filename
-        species = get_species_from_filename(first_filename)
-        logger.info(f"Extracted species '{species}' from filename: {first_filename}")
+        uploaded_files = []
+        failed_uploads = []
         
-        # Get database session
-        db = next(get_db())
-        
-        # Process file information
-        files_info = []
+        # Step 1: Upload files to S3
+        logger.info(f"Starting upload of {len(files)} file(s)")
         for file in files:
-            s3_key = f"uploaded_files/{file.filename}"
-            await upload_file_to_s3(file, s3_key)
-            files_info.append({
-                "path": file.filename,
-                "size": file.size,
-                "content_type": file.content_type
-            })
+            s3_key = f"Uploaded files/{file.filename}"
+            success = await upload_file_to_s3(file, s3_key)
+            
+            if success:
+                uploaded_files.append({
+                    "filename": file.filename,
+                    "s3_key": s3_key,
+                    "status": "uploaded"
+                })
+            else:
+                failed_uploads.append(file.filename)
         
-        # Process the upload
-        result = process_raw_files_upload(db, species, files_info)
+        # Determine upload success
+        total_files = len(files)
+        files_uploaded = len(uploaded_files)
+        files_failed_upload = len(failed_uploads)
+        
+        if files_uploaded == 0:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to upload all {total_files} file(s) to S3. Please check your AWS credentials and try again."
+            )
+        
+        # Step 2: Process files through analysis pipeline
+        logger.info(f"Starting analysis for {files_uploaded} file(s)")
+        processing_results = []
+        
+        for file_info in uploaded_files:
+            try:
+                from backend.services.upload_processor import process_uploaded_file
+                
+                # Process file (this runs synchronously, but we could make it async)
+                result = process_uploaded_file(file_info['s3_key'], file_info['filename'], segmentation_method=segmentation_method)
+                file_info['status'] = "processed"
+                file_info['processing_result'] = result
+                processing_results.append({
+                    'filename': file_info['filename'],
+                    'success': True
+                })
+                logger.info(f"Successfully processed: {file_info['filename']}")
+                
+            except Exception as e:
+                logger.error(f"Error processing {file_info['filename']}: {e}")
+                file_info['status'] = "processing_failed"
+                file_info['error'] = str(e)
+                processing_results.append({
+                    'filename': file_info['filename'],
+                    'success': False,
+                    'error': str(e)
+                })
+        
+        # Count processing results
+        files_processed = sum(1 for r in processing_results if r.get('success'))
+        files_failed_processing = len(processing_results) - files_processed
+        
+        # If all files failed processing, delete them from S3
+        if files_processed == 0 and files_uploaded > 0:
+            logger.warning(f"All {files_uploaded} file(s) failed processing. Cleaning up uploaded files from S3.")
+            s3 = get_s3_client()
+            for file_info in uploaded_files:
+                try:
+                    s3.delete_object(Bucket=S3_BUCKET, Key=file_info['s3_key'])
+                    logger.info(f"Deleted failed file from S3: {file_info['s3_key']}")
+                except Exception as e:
+                    logger.error(f"Failed to delete {file_info['s3_key']} from S3: {e}")
+        
+        # Build response
+        if files_processed == 0 and files_uploaded > 0:
+            result = {
+                "message": f"Upload failed: All {files_uploaded} file(s) failed during analysis. Files have been removed from storage.",
+                "files_uploaded": files_uploaded,
+                "files_failed_upload": files_failed_upload,
+                "files_processed": files_processed,
+                "files_failed_processing": files_failed_processing,
+                "total_files": total_files,
+                "uploaded_files": uploaded_files,
+                "processing_results": processing_results,
+                "all_processing_failed": True
+            }
+            # Return 200 so frontend can access the response data
+            return JSONResponse(content=result, status_code=200)
+        
+        result = {
+            "message": f"Upload and analysis complete! Processed {files_processed} of {files_uploaded} file(s)",
+            "files_uploaded": files_uploaded,
+            "files_failed_upload": files_failed_upload,
+            "files_processed": files_processed,
+            "files_failed_processing": files_failed_processing,
+            "total_files": total_files,
+            "uploaded_files": uploaded_files,
+            "processing_results": processing_results
+        }
+        
+        if failed_uploads:
+            result["failed_uploads"] = failed_uploads
+            result["warning"] = f"{files_failed_upload} file(s) failed to upload"
+        
+        if files_failed_processing > 0:
+            result["processing_warning"] = f"{files_failed_processing} file(s) failed during analysis"
+        
+        # Return appropriate status code
+        if files_failed_upload > 0 or files_failed_processing > 0:
+            return JSONResponse(content=result, status_code=207)  # Multi-Status
         
         return JSONResponse(content=result, status_code=200)
         
@@ -227,44 +214,62 @@ async def upload_raw_files(
         raise
     except Exception as e:
         logger.error(f"Error in upload_raw_files: {e}")
+        import traceback
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 @router.post("/upload/result-files")
-async def upload_result_files(
-    files: List[UploadFile] = File(...)
-):
+async def upload_result_files(files: List[UploadFile] = File(...)):
     """
-    Upload result files from plant analysis.
-    
-    Expected file structure: Sorghum_results/{plant_id}/{date}/{plant_id}_frame#_result.json
-    
-    If species is not provided, it will be extracted from the first filename.
+    Upload result files to S3 in 'Uploaded files' folder.
+    Returns success/failure based on actual S3 uploads.
     """
     try:
         if not files:
             raise HTTPException(status_code=400, detail="No files provided")
         
-        # Extract species from first filename if not provided
-        first_filename = files[0].filename
-        species = get_species_from_filename(first_filename)
-        logger.info(f"Extracted species '{species}' from filename: {first_filename}")
+        uploaded_files = []
+        failed_files = []
         
-        # Get database session
-        db = next(get_db())
-        
-        # Process file information
-        files_info = []
         for file in files:
-            s3_key = f"uploaded_files/{file.filename}"
-            await upload_file_to_s3(file, s3_key)
-            files_info.append({
-                "path": file.filename,
-                "size": file.size,
-                "content_type": file.content_type
-            })
+            # Upload to S3 in "Uploaded files" folder
+            s3_key = f"Uploaded files/{file.filename}"
+            success = await upload_file_to_s3(file, s3_key)
+            
+            if success:
+                uploaded_files.append({
+                    "filename": file.filename,
+                    "s3_key": s3_key
+                })
+            else:
+                failed_files.append(file.filename)
         
-        # Process the upload
-        result = process_result_files_upload(db, species, files_info)
+        # Determine overall success
+        total_files = len(files)
+        files_uploaded = len(uploaded_files)
+        files_failed = len(failed_files)
+        
+        if files_uploaded == 0:
+            # All files failed
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to upload all {total_files} file(s) to S3. Please check your AWS credentials and try again."
+            )
+        
+        # Build response
+        result = {
+            "message": f"Successfully uploaded {files_uploaded} of {total_files} file(s) to S3",
+            "files_uploaded": files_uploaded,
+            "files_failed": files_failed,
+            "total_files": total_files,
+            "uploaded_files": uploaded_files
+        }
+        
+        if failed_files:
+            result["failed_files"] = failed_files
+            result["warning"] = f"{files_failed} file(s) failed to upload"
+            # Return 207 Multi-Status for partial success
+            return JSONResponse(content=result, status_code=207)
         
         return JSONResponse(content=result, status_code=200)
         
@@ -272,45 +277,4 @@ async def upload_result_files(
         raise
     except Exception as e:
         logger.error(f"Error in upload_result_files: {e}")
-        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
-
-@router.get("/upload/status")
-async def get_upload_status():
-    """
-    Get upload status and statistics.
-    """
-    try:
-        db = next(get_db())
-        
-        # Get basic statistics using the service
-        return PlantService.get_plant_statistics(db)
-        
-    except Exception as e:
-        logger.error(f"Error getting upload status: {e}")
-        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
-
-@router.get("/plants/{species}")
-async def get_plants_by_species(species: str):
-    """
-    Get all plants for a specific species.
-    """
-    try:
-        db = next(get_db())
-        
-        plants = PlantService.get_plants_by_species(db, species)
-        
-        return {
-            "species": species,
-            "plants": [
-                {
-                    "id": plant.id,
-                    "name": plant.name,
-                    "dates_captured": plant.dates_captured
-                }
-                for plant in plants
-            ]
-        }
-        
-    except Exception as e:
-        logger.error(f"Error getting plants for species {species}: {e}")
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")

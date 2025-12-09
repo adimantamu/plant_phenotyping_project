@@ -12,7 +12,7 @@ echo "Listing files in /app/backend/api:"
 ls -l /app/backend/api || echo "Directory /app/backend/api not found."
 
 echo "Listing Alembic versions (if exists):"
-ls -l /app/backend/db/migrations/versions || echo "No Alembic version files found."
+ls -l /app/backend/db/plant_db/versions || echo "No Alembic version files found."
 
 # Apply database migrations if needed
 # echo "Running Alembic migrations..."

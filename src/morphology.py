@@ -297,6 +297,38 @@ def create_morphology_outputs(refined_plants: dict):
             # --- get & sanitize inputs
             img_raw = pdata.get("composite")
             mask_raw = pdata.get("mask")
+            
+            # Validate inputs
+            if img_raw is None or mask_raw is None:
+                print(f"⚠ Skipping {plant_id}: missing composite or mask")
+                results[plant_id] = {"size_traits": {}, "morphology_traits": {}, "images": {}}
+                continue
+            
+            # Ensure img_raw is uint8 (properly normalize 16-bit/float images)
+            if img_raw.dtype != np.uint8:
+                print(f"[WARN] Converting composite from {img_raw.dtype} to uint8")
+                if img_raw.max() > 255 or img_raw.dtype in [np.uint16, np.float32, np.float64]:
+                    # Normalize 16-bit or float images to 0-255 range
+                    img_raw = cv2.normalize(img_raw, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+                else:
+                    img_raw = img_raw.astype(np.uint8)
+            
+            # Ensure mask_raw is 2D uint8 and matches image dimensions
+            if len(mask_raw.shape) > 2:
+                mask_raw = mask_raw[:, :, 0] if mask_raw.shape[2] == 1 else cv2.cvtColor(mask_raw, cv2.COLOR_BGR2GRAY)
+            if mask_raw.dtype != np.uint8:
+                if mask_raw.max() > 255 or mask_raw.dtype in [np.uint16, np.float32, np.float64]:
+                    mask_raw = cv2.normalize(mask_raw, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+                else:
+                    mask_raw = mask_raw.astype(np.uint8)
+            
+            # Resize mask if dimensions don't match image
+            img_h, img_w = img_raw.shape[:2]
+            mask_h, mask_w = mask_raw.shape[:2]
+            if (mask_h, mask_w) != (img_h, img_w):
+                print(f"[WARN] Resizing mask from {mask_raw.shape} to match image {img_raw.shape[:2]}")
+                mask_raw = cv2.resize(mask_raw, (img_w, img_h), interpolation=cv2.INTER_NEAREST)
+            
             #change img_raw to rgb
             img_raw = cv2.cvtColor(img_raw, cv2.COLOR_BGR2RGB)
             #mask out img_raw using mask_raw

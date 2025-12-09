@@ -4,14 +4,41 @@ import json
 import numpy as np
 import cv2
 import boto3
+from pathlib import Path
 from PIL import Image
 import io
+
+# Load environment variables from .env file
+try:
+    from dotenv import load_dotenv
+    env_file = Path(__file__).parent.parent / '.env'
+    if env_file.exists() and not os.environ.get("AWS_ACCESS_KEY_ID"):
+        load_dotenv(env_file)
+except (ImportError, Exception):
+    pass
+
+def get_s3_client():
+    """Create and return an S3 client with credentials from environment."""
+    AWS_ACCESS_KEY_ID = os.environ.get("AWS_ACCESS_KEY_ID")
+    AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY")
+    S3_REGION = os.environ.get("AWS_DEFAULT_REGION", os.environ.get("REGION", "us-east-2"))
+    
+    if AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY:
+        return boto3.client(
+            's3',
+            region_name=S3_REGION,
+            aws_access_key_id=AWS_ACCESS_KEY_ID,
+            aws_secret_access_key=AWS_SECRET_ACCESS_KEY
+        )
+    else:
+        # Fallback to default credential chain
+        return boto3.client('s3', region_name=S3_REGION)
 
 def load_single_frame_from_s3(bucket, key):
     """
     Load a single image from S3 and return it as a PIL Image (without converting color).
     """
-    s3 = boto3.client('s3')
+    s3 = get_s3_client()
     response = s3.get_object(Bucket=bucket, Key=key)
     image_data = response['Body'].read()
     image = Image.open(io.BytesIO(image_data))

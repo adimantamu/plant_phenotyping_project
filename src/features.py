@@ -1,5 +1,6 @@
 import os
 import numpy as np
+from pathlib import Path
 from src.composite import convert_to_uint8
 import cv2
 import boto3
@@ -7,6 +8,15 @@ import io
 import matplotlib.pyplot as plt
 from matplotlib import cm
 from matplotlib.colors import Normalize
+
+# Load environment variables from .env file
+try:
+    from dotenv import load_dotenv
+    env_file = Path(__file__).parent.parent / '.env'
+    if env_file.exists() and not os.environ.get("AWS_ACCESS_KEY_ID"):
+        load_dotenv(env_file)
+except (ImportError, Exception):
+    pass
 
 
 index_cmap_settings = {
@@ -63,10 +73,25 @@ index_cmap_settings = {
 
 
 # Save image to S3 helper
-s3_client = boto3.client('s3')
+def get_s3_client():
+    """Create and return an S3 client with credentials from environment."""
+    AWS_ACCESS_KEY_ID = os.environ.get("AWS_ACCESS_KEY_ID")
+    AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY")
+    S3_REGION = os.environ.get("AWS_DEFAULT_REGION", os.environ.get("REGION", "us-east-2"))
+    
+    if AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY:
+        return boto3.client(
+            's3',
+            region_name=S3_REGION,
+            aws_access_key_id=AWS_ACCESS_KEY_ID,
+            aws_secret_access_key=AWS_SECRET_ACCESS_KEY
+        )
+    else:
+        # Fallback to default credential chain
+        return boto3.client('s3', region_name=S3_REGION)
 
 def save_index_to_s3(bucket, key, image_np):
-    s3 = boto3.client('s3')
+    s3 = get_s3_client()
     success, encoded_img = cv2.imencode('.png', image_np)
     if success:
         s3.upload_fileobj(io.BytesIO(encoded_img.tobytes()), bucket, key)
@@ -99,7 +124,8 @@ def save_image_to_s3(bucket, key, img_np, cmap_name='viridis', title=None):
     plt.savefig(buf, format='png', dpi=150, bbox_inches='tight', pad_inches=0)
     plt.close(fig)
     buf.seek(0)
-    s3_client.upload_fileobj(buf, bucket, key)
+    s3 = get_s3_client()
+    s3.upload_fileobj(buf, bucket, key)
 
 # Vegetation Indices
 epsilon = 1e-10
@@ -223,7 +249,18 @@ def compute_veg_indices(plants, s3_bucket=None, s3_prefix=None):
             if bands is None:
                 continue
             try:
-                vals = [spec[b].squeeze(-1) for b in bands]
+                # Handle different shapes: squeeze only if needed
+                vals = []
+                for b in bands:
+                    arr = spec[b]
+                    if arr.ndim == 3:
+                        if arr.shape[2] == 1:
+                            arr = arr.squeeze(-1)
+                        else:
+                            arr = arr[:, :, 0]  # Take first channel
+                    elif arr.ndim > 3:
+                        arr = arr.squeeze()
+                    vals.append(arr)
             except KeyError:
                 continue
 

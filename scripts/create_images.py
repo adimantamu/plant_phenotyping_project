@@ -31,23 +31,43 @@ from collections import defaultdict
 # Load environment variables from .env file
 try:
     from dotenv import load_dotenv
-    # Try to load from the correct .env file location
-    env_file = Path(__file__).parent.parent / 'docker' / 'common' / '.env'
-    if env_file.exists():
-        load_dotenv(env_file)
-    else:
+    # Try multiple .env file locations
+    env_files = [
+        Path(__file__).parent.parent / '.env',
+        Path(__file__).parent.parent / '.env.local',
+        Path(__file__).parent.parent / 'docker' / 'common' / '.env'
+    ]
+    
+    loaded = False
+    for env_file in env_files:
+        if env_file.exists():
+            load_dotenv(env_file, override=False)  # Don't override existing env vars
+            loaded = True
+            print(f"Loaded environment variables from {env_file}")
+    
+    if not loaded:
         # Fallback to default dotenv behavior
-        load_dotenv()
+        load_dotenv(override=False)
+        
 except ImportError:
     # If python-dotenv is not available, try to load manually
-    env_file = Path(__file__).parent.parent / 'docker' / 'common' / '.env'
-    if env_file.exists():
-        with open(env_file, 'r') as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith('#') and '=' in line:
-                    key, value = line.split('=', 1)
-                    os.environ[key.strip()] = value.strip()
+    env_files = [
+        Path(__file__).parent.parent / '.env',
+        Path(__file__).parent.parent / '.env.local',
+        Path(__file__).parent.parent / 'docker' / 'common' / '.env'
+    ]
+    
+    for env_file in env_files:
+        if env_file.exists():
+            with open(env_file, 'r') as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith('#') and '=' in line:
+                        key, value = line.split('=', 1)
+                        # Don't override existing environment variables
+                        if key.strip() not in os.environ:
+                            os.environ[key.strip()] = value.strip()
+            break
 
 # Configure logging
 # logging.basicConfig(
@@ -92,13 +112,16 @@ class ImageGenerator:
     def _init_database(self):
         """Initialize database connection."""
         try:
-            # Add backend directory to path for imports
-            project_root = os.path.join(os.path.dirname(__file__), '..')
-            sys.path.insert(0, os.path.join(project_root, 'backend'))
-            
-            from db.database import SessionLocal
-            from db.models import Plant
-            from services.db_service import PlantService
+            # Ensure project root is on sys.path so 'backend' package is importable
+            project_root = Path(__file__).resolve().parents[1]
+            project_root_str = str(project_root)
+            if project_root_str not in sys.path:
+                sys.path.insert(0, project_root_str)
+
+            # Import using absolute package paths
+            from backend.db.database import SessionLocal
+            from backend.db.models import Plant
+            from backend.services.db_service import PlantService
             
             self.db_session = SessionLocal()
             self.Plant = Plant
@@ -160,7 +183,12 @@ class ImageGenerator:
     def list_dates_for_species(self, species: str) -> List[str]:
         """List all dates available for a species."""
         try:
-            prefix = f"{species}_dataset/"
+            # Handle special case for Mullet (stored as "Dr. Mullet's Sorghum")
+            if species.lower() == 'mullet':
+                prefix = "Dr. Mullet's Sorghum/"
+            else:
+                prefix = f"{species}_dataset/"
+            
             response = self.s3_client.list_objects_v2(
                 Bucket=self.s3_bucket,
                 Prefix=prefix,
@@ -185,7 +213,12 @@ class ImageGenerator:
     def list_plants_for_date(self, species: str, date_str: str) -> List[str]:
         """List all plants available for a specific date."""
         try:
-            prefix = f"{species}_dataset/{date_str}/"
+            # Handle special case for Mullet (stored as "Dr. Mullet's Sorghum")
+            if species.lower() == 'mullet':
+                prefix = f"Dr. Mullet's Sorghum/{date_str}/"
+            else:
+                prefix = f"{species}_dataset/{date_str}/"
+            
             response = self.s3_client.list_objects_v2(
                 Bucket=self.s3_bucket,
                 Prefix=prefix,
@@ -215,11 +248,16 @@ class ImageGenerator:
     def find_frame8_image_key(self, species: str, date_str: str, plant_name: str) -> Optional[str]:
         """
         Find the S3 key for the plant#_frame8.tif image for a plant.
+        Falls back to highest available frame if frame8 doesn't exist.
         
         Returns:
-            S3 key for frame 8 image or None if not found
+            S3 key for frame 8 image (or highest frame) or None if not found
         """
-        base_prefix = f"{species}_dataset/{date_str}/{plant_name}/"
+        # Handle special case for Mullet (stored as "Dr. Mullet's Sorghum")
+        if species.lower() == 'mullet':
+            base_prefix = f"Dr. Mullet's Sorghum/{date_str}/{plant_name}/"
+        else:
+            base_prefix = f"{species}_dataset/{date_str}/{plant_name}/"
         
         try:
             # List objects in plant folder
@@ -228,13 +266,39 @@ class ImageGenerator:
                 Prefix=base_prefix
             )
             
+            frame8_key = None
+            highest_frame_key = None
+            highest_frame_num = -1
+            
             for obj in response.get('Contents', []):
                 key = obj['Key']
-                if f"{plant_name}_frame8.tif" in key:
-                    return key
+                filename = key.split('/')[-1]
+                
+                # Check for frame8
+                if f"{plant_name}_frame8.tif" in filename:
+                    frame8_key = key
+                    break
+                
+                # Track highest frame number as fallback
+                if '_frame' in filename and filename.endswith('.tif'):
+                    try:
+                        # Extract frame number (e.g., plant1_frame7.tif -> 7)
+                        frame_part = filename.split('_frame')[1].replace('.tif', '')
+                        frame_num = int(frame_part)
+                        if frame_num > highest_frame_num:
+                            highest_frame_num = frame_num
+                            highest_frame_key = key
+                    except ValueError:
+                        continue
             
-            logger.warning(f"Frame 8 image not found for {plant_name} on {date_str}")
-            return None
+            if frame8_key:
+                return frame8_key
+            elif highest_frame_key:
+                logger.info(f"Frame 8 not found for {plant_name} on {date_str}, using frame{highest_frame_num} instead")
+                return highest_frame_key
+            else:
+                logger.warning(f"No frame images found for {plant_name} on {date_str}")
+                return None
             
         except Exception as e:
             logger.error(f"Error finding frame 8 image for {plant_name} on {date_str}: {e}")
@@ -249,18 +313,32 @@ class ImageGenerator:
         """
         try:
             # Check for key files that indicate processing is complete
-            prefix = f"results/{species}_results/timeline_images/{plant_name}/{date_str}/"
+            # Special case: Mullet uses "Mullet_result" (singular) instead of "Mullet_results"
+            if species.lower() == 'mullet':
+                prefix = f"results/Mullet_result/timeline_images/{plant_name}/{date_str}/"
+            else:
+                prefix = f"results/{species}_results/timeline_images/{plant_name}/{date_str}/"
             key_files = ["original.png", "mask.png"]
             
+            # Check if ALL key files exist (both original.png and mask.png must exist)
+            found_files = []
             for file_name in key_files:
                 s3_key = f"{prefix}{file_name}"
                 try:
                     self.s3_client.head_object(Bucket=self.s3_bucket, Key=s3_key)
-                    logger.info(f"Found existing file {s3_key} - {plant_name} on {date_str} already processed")
-                    return True
+                    found_files.append(file_name)
                 except Exception:
-                    # File doesn't exist, continue checking
-                    continue
+                    # File doesn't exist
+                    pass
+            
+            # Only return True if we found ALL key files (complete processing)
+            if len(found_files) == len(key_files):
+                logger.info(f"Found all required files {found_files} in {prefix} - {plant_name} on {date_str} already processed")
+                return True
+            elif len(found_files) > 0:
+                # Partial processing - files exist but incomplete
+                logger.info(f"Found partial files {found_files} in {prefix} - {plant_name} on {date_str} needs reprocessing")
+                return False
             
             return False
             
@@ -288,12 +366,12 @@ class ImageGenerator:
                 logger.warning(f"Skipping {plant_name} on {date_str} - frame 8 image not available")
                 return False
             
-            # Import and use pipeline_runner
-            # Add both backend/services (for pipeline_runner) and project root (for src modules)
-            project_root = os.path.join(os.path.dirname(__file__), '..')
-            sys.path.insert(0, os.path.join(project_root, 'backend', 'services'))
-            sys.path.insert(0, project_root)
-            from pipeline_runner import process_plant_image
+            # Import and use pipeline_runner via absolute package path
+            project_root = Path(__file__).resolve().parents[1]
+            project_root_str = str(project_root)
+            if project_root_str not in sys.path:
+                sys.path.insert(0, project_root_str)
+            from backend.services.pipeline_runner import process_plant_image
             
             # Process using pipeline_runner
             logger.info(f"Running pipeline for {plant_name} on {date_str}")
@@ -589,6 +667,19 @@ def main():
             
             logger.info(f"Processing all dates for {args.species} - {args.plant}")
             stats = generator.process_plant_all_dates(args.species, args.plant)
+            
+            # Exit with error code if any failures
+            if stats['failed'] > 0:
+                logger.warning(f"Completed with {stats['failed']} failures")
+                sys.exit(1)
+            else:
+                logger.info("All processing completed successfully!")
+                sys.exit(0)
+        
+        # If species is specified, process only that species
+        if args.species:
+            logger.info(f"Processing only species: {args.species}")
+            stats = generator.process_species(args.species)
             
             # Exit with error code if any failures
             if stats['failed'] > 0:

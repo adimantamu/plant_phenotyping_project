@@ -2,12 +2,6 @@
   <div id="plant-details">
     <!-- Background layers -->
     <div class="background-container">
-      <!-- Background image layer -->
-      <div
-        class="background-image"
-        :style="backgroundImageStyle"
-        v-if="backgroundImage"
-      ></div>
 
       <!-- Gradient overlay -->
       <div
@@ -60,6 +54,23 @@
                 @change="handleDateChange"
                 class="dropdown"
               />
+            </div>
+
+            <!-- Segmentation Method Selection -->
+            <div class="parameter-group">
+              <label class="parameter-label">Segmentation Method</label>
+              <select 
+                v-model="segmentationMethod" 
+                class="segmentation-select"
+                :disabled="!selectedDate"
+              >
+                <option value="sam3">SAM3 (Default)</option>
+                <option value="rmbg">RMBG-2.0</option>
+              </select>
+              <p class="method-hint">
+                <strong>SAM3</strong>: Advanced segmentation (recommended for sorghum)<br>
+                <strong>RMBG-2.0</strong>: Legacy background removal
+              </p>
             </div>
 
             <!-- Back Button -->
@@ -185,11 +196,15 @@
 
 <script>
 import AppHeader from '../components/AppHeader.vue'
-import backgroundImage from '@/assets/greenhouse-img2.jpg'
+// import backgroundImage from '@/assets/greenhouse-img2.jpg'
 import ConfigurableButton from '../components/ConfigurableButton.vue'
 import ConfigurableDropdown from '@/components/ConfigurableDropdown.vue';
 import AnalysisResults from '../components/AnalysisResults.vue'
 import { getPlantResults, analyzePlant, getDatabaseData, getAvailablePlants } from '@/api.js'
+import axios from 'axios'
+
+// Use environment variable for API base URL, fallback to localhost for development
+const API_BASE = process.env.VUE_APP_API_BASE_URL || 'http://localhost:8000/api';
 
 export default {
   name: 'PlantDetails',
@@ -203,17 +218,18 @@ export default {
     return {
       species: this.$route.params.speciesName,
       // Background configuration
-      backgroundImage: backgroundImage,
-      backgroundImageOpacity: 0.9,
+      // backgroundImage: backgroundImage,
+      // backgroundImageOpacity: 0.90,
 
       // Gradient configuration
       gradientTopColor: '#08B6E0',
       gradientBottomColor: '#05AF6B',
-      gradientOpacity: 0.65,
+      gradientOpacity: 1.0,
 
       // Form data
       selectedPlantId: null,
       selectedDate: null,
+      segmentationMethod: 'sam3', // Default segmentation method
 
       // Analysis state
       hasStartedAnalysis: false,
@@ -234,18 +250,63 @@ export default {
   },
   
   async mounted() {
+    // console.log('PlantDetails: mounted, backgroundImage:', this.backgroundImage);
+    
+    // For Mullet, sync plants from S3 first to ensure they're in the database
+    if (this.species.toLowerCase() === 'mullet') {
+      try {
+        await axios.post(`${API_BASE}/sync-plants-from-s3/Mullet?date=2025-10-24`);
+        console.log('Synced Mullet plants from S3');
+      } catch (error) {
+        console.warn('Failed to sync Mullet plants from S3:', error);
+        // Continue anyway - plants might already exist
+      }
+    }
+    
     await this.loadPlantData();
+    
+    // Check for query parameters to auto-select plant and date
+    if (this.$route.query.plantId) {
+      const plantIdValue = this.$route.query.plantId;
+      // Find matching plant option
+      const plantOption = this.plantIdOptions.find(opt => opt.value === plantIdValue);
+      if (plantOption) {
+        this.selectedPlantId = plantOption;
+        // Load dates for this plant (loadDateOptions expects an object with value property)
+        await this.loadDateOptions(plantOption);
+        
+        // Set date if provided
+        if (this.$route.query.date) {
+          const dateValue = this.$route.query.date;
+          const dateOption = this.dateOptions.find(opt => opt.value === dateValue);
+          if (dateOption) {
+            this.selectedDate = dateOption;
+            // Automatically trigger analysis after a short delay to ensure UI is ready
+            this.$nextTick(() => {
+              setTimeout(() => {
+                this.handleAnalyzeClick();
+              }, 500);
+            });
+          }
+        }
+      }
+    }
   },
   
   computed: {
-    backgroundImageStyle() {
-      if (!this.backgroundImage) return {};
+    // backgroundImageStyle() {
+    //   if (!this.backgroundImage) {
+    //     console.warn('PlantDetails: backgroundImage is not set');
+    //     return {};
+    //   }
 
-      return {
-        backgroundImage: `url(${this.backgroundImage})`,
-        opacity: this.backgroundImageOpacity
-      };
-    },
+    //   const style = {
+    //     backgroundImage: `url(${this.backgroundImage})`,
+    //     opacity: this.backgroundImageOpacity
+    //   };
+    //   console.log('PlantDetails: backgroundImageStyle', style);
+    //   return style;
+    // },
 
     gradientStyle() {
       const topColor = this.hexToRgba(this.gradientTopColor, this.gradientOpacity);
@@ -401,7 +462,8 @@ export default {
         console.log('Starting analysis for:', {
           species: this.species,
           plantId: this.selectedPlantId,
-          date: this.selectedDate
+          date: this.selectedDate,
+          segmentationMethod: this.segmentationMethod
         });
 
         // Start the analysis process
@@ -410,35 +472,223 @@ export default {
         this.analysisProgress = 0;
         this.results = null;
         this.analysisFailed = false;
-        this.fetchDatabaseData(this.species, this.selectedPlantId.value, this.selectedDate.value);
-        // this.fetchResults(this.species, this.selectedPlantId.value, this.selectedDate.value); // GET DATA FROM AWS
+        
+        // For Mullet (and other species that need pipeline processing), trigger pipeline first
+        // Then fetch results after processing completes
+        if (this.species.toLowerCase() === 'mullet') {
+          this.processAndFetchResults(this.species, this.selectedPlantId.value, this.selectedDate.value, this.segmentationMethod);
+        } else {
+          // For other species, just fetch from database
+          this.fetchDatabaseData(this.species, this.selectedPlantId.value, this.selectedDate.value);
+        }
       }
     },
 
-    async fetchDatabaseData(species, plantId, date) {
-  this.isAnalyzing = true;
-  this.analysisProgress = 0;
-  this.analysisFailed = false;
-  console.log('fetchDatabaseData: started for', species, plantId, date);
-  
-  const result = await getDatabaseData(species, plantId, date);
-  
-  // ADD THESE DEBUG LINES
-  console.log('=== DEBUG: Full API Response ===');
-  console.log('Result object:', result);
-  console.log('Result keys:', Object.keys(result || {}));
-  console.log('Morphology table:', result?.morphologyFeaturesTable);
-  console.log('Morphology table length:', result?.morphologyFeaturesTable?.length);
-  console.log('Morphology table type:', typeof result?.morphologyFeaturesTable);
-  console.log('=== END DEBUG ===');
-  
-  if (result){
-    this.results = result;
-    this.analysisProgress = 100;
-    this.isAnalyzing = false;
+  async processAndFetchResults(species, plantId, date, segmentationMethod) {
+    this.isAnalyzing = true;
+    this.analysisProgress = 10;
     this.analysisFailed = false;
-    console.log('fetchDatabaseData: Analysis succeeded, results fetched from DATABASE.');
-  }
+    console.log('processAndFetchResults: Processing and fetching results for', species, plantId, date);
+    
+    try {
+      // Step 1: Trigger pipeline analysis with selected segmentation method
+      this.analysisProgress = 20;
+      console.log('Triggering pipeline analysis with segmentation method:', segmentationMethod);
+      const analysisResponse = await analyzePlant(species, plantId, date, segmentationMethod);
+      
+      if (analysisResponse && analysisResponse.task_id) {
+        // Step 2: Poll for task completion
+        this.analysisProgress = 30;
+        console.log('Pipeline task started, task_id:', analysisResponse.task_id);
+        
+        // Poll for task status
+        const maxAttempts = 300; // 5 minutes max (1 second intervals) - pipeline can take time
+        let attempts = 0;
+        
+        const pollInterval = setInterval(async () => {
+          attempts++;
+          try {
+            const statusResponse = await axios.get(`${API_BASE}/task-status/${analysisResponse.task_id}`);
+            const status = statusResponse.data.status;
+            
+            // Update progress (30% to 90%)
+            this.analysisProgress = 30 + Math.min(60, (attempts / maxAttempts) * 60);
+            
+            if (status === 'SUCCESS') {
+              clearInterval(pollInterval);
+              this.analysisProgress = 90;
+              
+              // Step 3: Wait a bit for database to be updated, then fetch results
+              console.log('Pipeline completed, fetching results from database...');
+              await new Promise(resolve => setTimeout(resolve, 2000)); // Wait 2 seconds
+              
+              const result = await getDatabaseData(species, plantId, date);
+              
+              if (result) {
+                this.results = result;
+                this.analysisProgress = 100;
+                this.isAnalyzing = false;
+                this.analysisFailed = false;
+                console.log('Successfully processed and fetched results for', species, plantId, date);
+              } else {
+                // If no results in DB yet, try again after a longer wait
+                console.log('Results not in database yet, waiting longer...');
+                await new Promise(resolve => setTimeout(resolve, 5000));
+                const retryResult = await getDatabaseData(species, plantId, date);
+                if (retryResult) {
+                  this.results = retryResult;
+                  this.analysisProgress = 100;
+                  this.isAnalyzing = false;
+                  this.analysisFailed = false;
+                } else {
+                  throw new Error('Pipeline completed but results not found in database');
+                }
+              }
+            } else if (status === 'FAILURE') {
+              clearInterval(pollInterval);
+              this.isAnalyzing = false;
+              this.analysisFailed = true;
+              this.analysisProgress = 0;
+              console.error('Pipeline analysis failed');
+              alert('Analysis failed. Please try again.');
+            } else if (attempts >= maxAttempts) {
+              clearInterval(pollInterval);
+              this.isAnalyzing = false;
+              this.analysisFailed = true;
+              this.analysisProgress = 0;
+              console.error('Pipeline analysis timeout');
+              alert('Analysis is taking too long. Please check back later.');
+            }
+          } catch (error) {
+            console.error('Error polling task status:', error);
+            if (attempts >= maxAttempts) {
+              clearInterval(pollInterval);
+              this.isAnalyzing = false;
+              this.analysisFailed = true;
+              this.analysisProgress = 0;
+            }
+          }
+        }, 1000); // Poll every second
+      } else {
+        throw new Error('Failed to start pipeline analysis task');
+      }
+    } catch (error) {
+      console.error('Error in processAndFetchResults:', error);
+      this.isAnalyzing = false;
+      this.analysisFailed = true;
+      this.analysisProgress = 0;
+      alert('Failed to start analysis. Please try again.');
+    }
+  },
+
+  async reRunAnalysisWithSegmentation(species, plantId, date, segmentationMethod) {
+    this.isAnalyzing = true;
+    this.analysisProgress = 10;
+    this.analysisFailed = false;
+    console.log('reRunAnalysisWithSegmentation: Starting analysis with', segmentationMethod, 'for', species, plantId, date);
+    
+    try {
+      // Step 1: Trigger analysis with selected segmentation method
+      this.analysisProgress = 20;
+      console.log('Triggering analysis with segmentation method:', segmentationMethod);
+      const analysisResponse = await analyzePlant(species, plantId, date, segmentationMethod);
+      
+      if (analysisResponse && analysisResponse.task_id) {
+        // Step 2: Poll for task completion
+        this.analysisProgress = 30;
+        console.log('Analysis task started, task_id:', analysisResponse.task_id);
+        
+        // Poll for task status
+        const maxAttempts = 120; // 2 minutes max (1 second intervals)
+        let attempts = 0;
+        
+        const pollInterval = setInterval(async () => {
+          attempts++;
+          try {
+            const statusResponse = await axios.get(`${API_BASE}/task-status/${analysisResponse.task_id}`);
+            const status = statusResponse.data.status;
+            
+            // Update progress (30% to 90%)
+            this.analysisProgress = 30 + Math.min(60, (attempts / maxAttempts) * 60);
+            
+            if (status === 'SUCCESS') {
+              clearInterval(pollInterval);
+              this.analysisProgress = 90;
+              
+              // Step 3: Fetch results from database after analysis completes
+              console.log('Analysis completed, fetching results from database...');
+              const result = await getDatabaseData(species, plantId, date);
+              
+              if (result) {
+                this.results = result;
+                this.analysisProgress = 100;
+                this.isAnalyzing = false;
+                this.analysisFailed = false;
+                console.log('Analysis succeeded with', segmentationMethod, 'segmentation method');
+              } else {
+                throw new Error('Analysis completed but no results found in database');
+              }
+            } else if (status === 'FAILURE') {
+              clearInterval(pollInterval);
+              this.isAnalyzing = false;
+              this.analysisFailed = true;
+              this.analysisProgress = 0;
+              console.error('Analysis failed');
+              alert('Analysis failed. Please try again.');
+            } else if (attempts >= maxAttempts) {
+              clearInterval(pollInterval);
+              this.isAnalyzing = false;
+              this.analysisFailed = true;
+              this.analysisProgress = 0;
+              console.error('Analysis timeout');
+              alert('Analysis is taking too long. Please check back later.');
+            }
+          } catch (error) {
+            console.error('Error polling task status:', error);
+            if (attempts >= maxAttempts) {
+              clearInterval(pollInterval);
+              this.isAnalyzing = false;
+              this.analysisFailed = true;
+              this.analysisProgress = 0;
+            }
+          }
+        }, 1000); // Poll every second
+      } else {
+        throw new Error('Failed to start analysis task');
+      }
+    } catch (error) {
+      console.error('Error in reRunAnalysisWithSegmentation:', error);
+      this.isAnalyzing = false;
+      this.analysisFailed = true;
+      this.analysisProgress = 0;
+      alert('Failed to start analysis. Please try again.');
+    }
+  },
+
+  async fetchDatabaseData(species, plantId, date) {
+    this.isAnalyzing = true;
+    this.analysisProgress = 0;
+    this.analysisFailed = false;
+    console.log('fetchDatabaseData: started for', species, plantId, date);
+    
+    const result = await getDatabaseData(species, plantId, date);
+    
+    // ADD THESE DEBUG LINES
+    console.log('=== DEBUG: Full API Response ===');
+    console.log('Result object:', result);
+    console.log('Result keys:', Object.keys(result || {}));
+    console.log('Morphology table:', result?.morphologyFeaturesTable);
+    console.log('Morphology table length:', result?.morphologyFeaturesTable?.length);
+    console.log('Morphology table type:', typeof result?.morphologyFeaturesTable);
+    console.log('=== END DEBUG ===');
+    
+    if (result){
+      this.results = result;
+      this.analysisProgress = 100;
+      this.isAnalyzing = false;
+      this.analysisFailed = false;
+      console.log('fetchDatabaseData: Analysis succeeded, results fetched from DATABASE.');
+    }
 },
 
     async fetchResults(species, plantId, date) {
@@ -580,23 +830,37 @@ export default {
 </script>
 
 <style>
-/* Global styles to remove scrollbars */
+/* Global styles - allow scrolling for PlantDetails */
 html, body {
-  overflow: hidden;
+  overflow: auto;
   margin: 0;
   padding: 0;
   height: 100%;
   width: 100%;
 }
 
-/* Hide scrollbars for webkit browsers */
+/* Styled scrollbars for webkit browsers */
 ::-webkit-scrollbar {
-  display: none;
+  width: 10px;
 }
 
-/* Hide scrollbars for Firefox */
+::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.3);
+  border-radius: 5px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.5);
+}
+
+/* Styled scrollbars for Firefox */
 html {
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.3) rgba(0, 0, 0, 0.1);
 }
 </style>
 
@@ -609,7 +873,8 @@ html {
   position: relative;
   height: 100vh;
   width: 100vw;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 /* Background container that covers the entire screen */
@@ -697,6 +962,58 @@ html {
 
 .parameter-group {
   margin-bottom: 20px;
+}
+
+.parameter-label {
+  display: block;
+  color: white;
+  font-weight: 600;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+
+.segmentation-select {
+  width: 100%;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  color: white;
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+
+.segmentation-select:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.segmentation-select:focus {
+  outline: none;
+  border-color: #08B6E0;
+  box-shadow: 0 0 0 3px rgba(8, 182, 224, 0.2);
+}
+
+.segmentation-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.segmentation-select option {
+  background: #1a1a1a;
+  color: white;
+}
+
+.method-hint {
+  margin-top: 8px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.7);
+  line-height: 1.5;
+}
+
+.method-hint strong {
+  color: #08B6E0;
 }
 
 .dropdown {

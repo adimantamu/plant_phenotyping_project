@@ -1,6 +1,4 @@
 module.exports = {
-    publicPath: './',
-    outputDir: 'dist',
-    transpileDependencies: ['vuetify']
-  };
-  
+  publicPath: './',
+  outputDir: 'dist',
+};
